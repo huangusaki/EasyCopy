@@ -77,7 +77,6 @@ class DetailChapterControlChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    final bool interactive = enabled && onTap != null;
     // chip 同样贴在卡片上，暗色下 surfaceContainerLowest 是纯黑，会比卡片更暗。
     final Color raisedSurface = colorScheme.brightness == Brightness.light
         ? colorScheme.surfaceContainerLowest
@@ -138,7 +137,7 @@ class DetailChapterControlChip extends StatelessWidget {
     return Opacity(
       opacity: enabled ? 1 : 0.72,
       child: InkWell(
-        onTap: interactive ? onTap : null,
+        onTap: enabled ? onTap : null,
         borderRadius: BorderRadius.circular(999),
         child: chipBody,
       ),
@@ -163,27 +162,19 @@ class FilterGroup extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<LinkAction> options = group.options;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: <Widget>[
-            for (final LinkAction option in options)
-              LinkChip(
-                label: option.label,
-                active: option.active,
-                onTap: () => onTap(option.href),
-              ),
-            if (actionLabel != null && onActionTap != null)
-              FilterActionChip(
-                label: actionLabel!,
-                expanded: actionExpanded,
-                onTap: onActionTap!,
-              ),
-          ],
+        _filterOptions(
+          group.options,
+          onTap,
+          action: actionLabel != null && onActionTap != null
+              ? FilterActionChip(
+                  label: actionLabel!,
+                  expanded: actionExpanded,
+                  onTap: onActionTap!,
+                )
+              : null,
         ),
       ],
     );
@@ -197,22 +188,26 @@ class RankFilterGroup extends StatelessWidget {
   final ValueChanged<String> onTap;
 
   @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: items
-          .map(
-            (LinkAction item) => LinkChip(
-              label: item.label,
-              active: item.active,
-              onTap: () => onTap(item.href),
-            ),
-          )
-          .toList(growable: false),
-    );
-  }
+  Widget build(BuildContext context) => _filterOptions(items, onTap);
 }
+
+Widget _filterOptions(
+  List<LinkAction> options,
+  ValueChanged<String> onTap, {
+  Widget? action,
+}) => Wrap(
+  spacing: 8,
+  runSpacing: 8,
+  children: <Widget>[
+    for (final option in options)
+      LinkChip(
+        label: option.label,
+        active: option.active,
+        onTap: () => onTap(option.href),
+      ),
+    if (action != null) action,
+  ],
+);
 
 class LinkChip extends StatelessWidget {
   const LinkChip({

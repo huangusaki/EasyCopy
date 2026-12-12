@@ -21,14 +21,11 @@ class DetailHeroCard extends StatelessWidget {
   final ValueChanged<String> onTagTap;
   final ValueChanged<String> onAuthorTap;
 
-  List<String> _searchLabels(String value) {
-    final List<String> labels = <String>[];
+  Set<String> _searchLabels(String value) {
+    final Set<String> labels = <String>{};
     for (final String segment in value.split(RegExp(r'\s*[\/／]\s*'))) {
       final String normalized = segment.trim();
-      if (normalized.isEmpty || labels.contains(normalized)) {
-        continue;
-      }
-      labels.add(normalized);
+      if (normalized.isNotEmpty) labels.add(normalized);
     }
     if (labels.isEmpty && value.trim().isNotEmpty) {
       labels.add(value.trim());
@@ -38,14 +35,13 @@ class DetailHeroCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final List<String> authorLabels = _searchLabels(page.authors);
     if (usesWideLayout(context)) {
-      return _buildDesktopHero(context, authorLabels);
+      return _buildDesktopHero(context);
     }
-    return _buildMobileCard(context, authorLabels);
+    return _buildMobileCard(context);
   }
 
-  Widget _buildDesktopHero(BuildContext context, List<String> authorLabels) {
+  Widget _buildDesktopHero(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
@@ -69,59 +65,8 @@ class DetailHeroCard extends StatelessWidget {
                         lineHeight: 1.15,
                         color: colorScheme.onSurface,
                       ),
-                      ..._buildTitleMeta(context, authorLabels),
-                      if (page.summary.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 16),
-                        _buildSummary(),
-                      ],
-                      if (page.tags.isNotEmpty) ...<Widget>[
-                        const SizedBox(height: 14),
-                        _buildTagChips(),
-                      ],
-                      const SizedBox(height: 22),
-                      Row(
-                        children: <Widget>[
-                          FilledButton.icon(
-                            onPressed: onReadNow,
-                            style: FilledButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 26,
-                                vertical: 16,
-                              ),
-                            ),
-                            icon: const Icon(Icons.chrome_reader_mode_rounded),
-                            label: const Text('开始阅读'),
-                          ),
-                          if (!isLocalComic(page.uri)) ...<Widget>[
-                            const SizedBox(width: 12),
-                            FilledButton.tonalIcon(
-                              onPressed: isCollectionBusy
-                                  ? null
-                                  : onToggleCollection,
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 16,
-                                ),
-                              ),
-                              icon: _buildCollectionIcon(),
-                              label: Text(page.isCollected ? '取消收藏' : '加入书架'),
-                            ),
-                            const SizedBox(width: 12),
-                            FilledButton.tonalIcon(
-                              onPressed: onDownload,
-                              style: FilledButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 20,
-                                  vertical: 16,
-                                ),
-                              ),
-                              icon: const Icon(Icons.download_rounded),
-                              label: const Text('缓存章节'),
-                            ),
-                          ],
-                        ],
-                      ),
+                      ..._buildTitleMeta(context),
+                      ..._buildDetails(wide: true),
                     ],
                   ),
                 ),
@@ -133,7 +78,7 @@ class DetailHeroCard extends StatelessWidget {
     );
   }
 
-  Widget _buildMobileCard(BuildContext context, List<String> authorLabels) {
+  Widget _buildMobileCard(BuildContext context) {
     return AppSurfaceCard(
       padding: const EdgeInsets.all(18),
       child: Column(
@@ -156,63 +101,75 @@ class DetailHeroCard extends StatelessWidget {
                       fontSizes: const <double>[24, 20, 17],
                       lineHeight: 1.15,
                     ),
-                    ..._buildTitleMeta(context, authorLabels),
+                    ..._buildTitleMeta(context),
                   ],
                 ),
               ),
             ],
           ),
           // 简介与标签排在整行下面，跟着封面右侧那列走会在封面下方留出空白。
-          if (page.summary.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 16),
-            _buildSummary(),
-          ],
-          if (page.tags.isNotEmpty) ...<Widget>[
-            const SizedBox(height: 14),
-            _buildTagChips(),
-          ],
-          const SizedBox(height: 18),
-          Row(
-            children: <Widget>[
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: onReadNow,
-                  icon: const Icon(Icons.chrome_reader_mode_rounded),
-                  label: const Text('开始阅读'),
-                ),
-              ),
-              if (!isLocalComic(page.uri)) ...<Widget>[
-                const SizedBox(width: 12),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: isCollectionBusy ? null : onToggleCollection,
-                    icon: _buildCollectionIcon(),
-                    label: Text(page.isCollected ? '取消收藏' : '加入书架'),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          if (!isLocalComic(page.uri)) ...<Widget>[
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.tonalIcon(
-                onPressed: onDownload,
-                icon: const Icon(Icons.download_rounded),
-                label: const Text('缓存章节'),
-              ),
-            ),
-          ],
+          ..._buildDetails(wide: false),
         ],
       ),
     );
   }
 
-  List<Widget> _buildTitleMeta(
-    BuildContext context,
-    List<String> authorLabels,
-  ) {
+  List<Widget> _buildDetails({required bool wide}) {
+    final bool remote = !isLocalComic(page.uri);
+    ButtonStyle? buttonStyle(double horizontal) => wide
+        ? FilledButton.styleFrom(
+            padding: EdgeInsets.symmetric(horizontal: horizontal, vertical: 16),
+          )
+        : null;
+    Widget rowButton(Widget button) => wide ? button : Expanded(child: button);
+
+    final Widget read = FilledButton.icon(
+      onPressed: onReadNow,
+      style: buttonStyle(26),
+      icon: const Icon(Icons.chrome_reader_mode_rounded),
+      label: const Text('开始阅读'),
+    );
+    late final ButtonStyle? secondaryStyle = buttonStyle(20);
+    late final Widget collection = FilledButton.tonalIcon(
+      onPressed: isCollectionBusy ? null : onToggleCollection,
+      style: secondaryStyle,
+      icon: _buildCollectionIcon(),
+      label: Text(page.isCollected ? '取消收藏' : '加入书架'),
+    );
+    late final Widget download = FilledButton.tonalIcon(
+      onPressed: onDownload,
+      style: secondaryStyle,
+      icon: const Icon(Icons.download_rounded),
+      label: const Text('缓存章节'),
+    );
+    return <Widget>[
+      if (page.summary.isNotEmpty) ...<Widget>[
+        const SizedBox(height: 16),
+        _buildSummary(),
+      ],
+      if (page.tags.isNotEmpty) ...<Widget>[
+        const SizedBox(height: 14),
+        _buildTagChips(),
+      ],
+      SizedBox(height: wide ? 22 : 18),
+      Row(
+        children: <Widget>[
+          rowButton(read),
+          if (remote) ...<Widget>[
+            const SizedBox(width: 12),
+            rowButton(collection),
+            if (wide) ...<Widget>[const SizedBox(width: 12), download],
+          ],
+        ],
+      ),
+      if (remote && !wide) ...<Widget>[
+        const SizedBox(height: 12),
+        SizedBox(width: double.infinity, child: download),
+      ],
+    ];
+  }
+
+  List<Widget> _buildTitleMeta(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final List<String> metaParts = <String>[
       if (page.status.isNotEmpty) page.status,
@@ -227,7 +184,7 @@ class DetailHeroCard extends StatelessWidget {
             onTap: () => onAuthorTap(author.href),
           )
       else
-        for (final String author in authorLabels)
+        for (final String author in _searchLabels(page.authors))
           _buildAuthorChip(
             context,
             label: author,
@@ -375,17 +332,17 @@ class _AdaptiveTitle extends StatelessWidget {
           ),
         );
 
-        TextStyle style = styleOf(fontSizes.last);
+        late TextStyle style;
         for (final double fontSize in fontSizes) {
-          final TextStyle candidate = styleOf(fontSize);
-          if (_fits(
-            candidate,
-            value,
-            constraints.maxWidth,
-            textScaler,
-            textDirection,
-          )) {
-            style = candidate;
+          style = styleOf(fontSize);
+          if (fontSize == fontSizes.last ||
+              _fits(
+                style,
+                value,
+                constraints.maxWidth,
+                textScaler,
+                textDirection,
+              )) {
             break;
           }
         }

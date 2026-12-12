@@ -15,9 +15,12 @@ class PagerCard extends StatelessWidget {
   final VoidCallback? onNext;
   final ValueChanged<int>? onJumpToPage;
 
-  void _runAction(BuildContext context, VoidCallback? action) {
-    FocusScope.of(context).unfocus();
-    action?.call();
+  VoidCallback? _stepAction(BuildContext context, VoidCallback? action) {
+    if (action == null) return null;
+    return () {
+      FocusScope.of(context).unfocus();
+      action();
+    };
   }
 
   Future<void> _openJumpSheet(BuildContext context) async {
@@ -49,26 +52,24 @@ class PagerCard extends StatelessWidget {
         pager.currentPageNumber?.toString() ??
         (pager.currentLabel.isEmpty ? '--' : pager.currentLabel);
     final String totalDisplay = totalPageCount?.toString() ?? '';
-    final bool jumpable = onJumpToPage != null;
 
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: <Widget>[
         _PagerStepButton(
           icon: Icons.arrow_back_rounded,
-          onPressed: onPrev == null ? null : () => _runAction(context, onPrev),
+          onPressed: _stepAction(context, onPrev),
         ),
         const SizedBox(width: 10),
         _PagerIndicatorChip(
           current: currentDisplay,
           total: totalDisplay,
-          enabled: jumpable,
-          onTap: jumpable ? () => _openJumpSheet(context) : null,
+          onTap: onJumpToPage == null ? null : () => _openJumpSheet(context),
         ),
         const SizedBox(width: 10),
         _PagerStepButton(
           icon: Icons.arrow_forward_rounded,
-          onPressed: onNext == null ? null : () => _runAction(context, onNext),
+          onPressed: _stepAction(context, onNext),
         ),
       ],
     );
@@ -79,13 +80,11 @@ class _PagerIndicatorChip extends StatelessWidget {
   const _PagerIndicatorChip({
     required this.current,
     required this.total,
-    required this.enabled,
     this.onTap,
   });
 
   final String current;
   final String total;
-  final bool enabled;
   final VoidCallback? onTap;
 
   @override
@@ -97,7 +96,7 @@ class _PagerIndicatorChip extends StatelessWidget {
       borderRadius: BorderRadius.circular(14),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: enabled ? onTap : null,
+        onTap: onTap,
         borderRadius: BorderRadius.circular(14),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -179,12 +178,8 @@ class _PagerJumpSheetState extends State<_PagerJumpSheet> {
 
   int _clampToRange(int value) {
     final int? total = widget.totalPageCount;
-    if (total == null || total <= 0) {
-      return value < 1 ? 1 : value;
-    }
     if (value < 1) return 1;
-    if (value > total) return total;
-    return value;
+    return total != null && total > 0 && value > total ? total : value;
   }
 
   void _setPage(int value, {bool syncText = true}) {
@@ -192,9 +187,10 @@ class _PagerJumpSheetState extends State<_PagerJumpSheet> {
     setState(() {
       _selectedPage = next;
       if (syncText) {
+        final String text = next.toString();
         _textController.value = TextEditingValue(
-          text: next.toString(),
-          selection: TextSelection.collapsed(offset: next.toString().length),
+          text: text,
+          selection: TextSelection.collapsed(offset: text.length),
         );
       }
     });
@@ -289,7 +285,7 @@ class _PagerJumpSheetState extends State<_PagerJumpSheet> {
                 trackHeight: 4,
               ),
               child: Slider(
-                value: _selectedPage.toDouble().clamp(1, total.toDouble()),
+                value: _selectedPage.toDouble(),
                 min: 1,
                 max: total.toDouble(),
                 divisions: total - 1,

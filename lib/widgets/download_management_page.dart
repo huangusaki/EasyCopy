@@ -12,6 +12,12 @@ part 'download_management_page/cached_library_section.dart';
 part 'download_management_page/queue_section.dart';
 part 'download_management_page/storage_section.dart';
 
+String _comicTitle(String title) =>
+    ChineseConverter.instance.convert(title.trim().isEmpty ? '未命名漫画' : title);
+
+String _chapterTitle(String title, {String fallback = '未命名章节'}) =>
+    ChineseConverter.instance.convert(title.trim().isEmpty ? fallback : title);
+
 class DownloadManagementEntryCard extends StatelessWidget {
   const DownloadManagementEntryCard({
     required this.statusLabel,
@@ -51,11 +57,7 @@ class DownloadManagementEntryCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
           if (noteLabel != null && noteLabel!.trim().isNotEmpty) ...<Widget>[
-            _InfoRow(
-              icon: Icons.sync_rounded,
-              text: noteLabel!,
-              color: colorScheme.secondary,
-            ),
+            _InfoRow(icon: Icons.sync_rounded, text: noteLabel!),
             const SizedBox(height: 16),
           ] else
             const SizedBox(height: 2),
@@ -125,8 +127,15 @@ class DownloadManagementPage extends StatelessWidget {
   final VoidCallback? onResetStorageDirectory;
   final AsyncValueGetter<String>? onRescanStorageDirectory;
 
+  bool get _canTransferArchives =>
+      !storageBusyListenable.value && migrationProgressListenable.value == null;
+
   @override
   Widget build(BuildContext context) {
+    final storageActivity = Listenable.merge([
+      storageBusyListenable,
+      migrationProgressListenable,
+    ]);
     Widget content = CustomScrollView(
       slivers: [
         SliverPadding(
@@ -181,17 +190,14 @@ class DownloadManagementPage extends StatelessWidget {
                     cachedComicsListenable,
                     cachedComicsLoadingListenable,
                     cachedComicsFailedListenable,
-                    storageBusyListenable,
-                    migrationProgressListenable,
+                    storageActivity,
                     ChineseConverter.instance,
                   ]),
                   builder: (context, _) => _CachedLibrarySection(
                     comics: cachedComicsListenable.value,
                     isLoading: cachedComicsLoadingListenable.value,
                     failed: cachedComicsFailedListenable.value,
-                    canExport:
-                        !storageBusyListenable.value &&
-                        migrationProgressListenable.value == null,
+                    canExport: _canTransferArchives,
                     onOpenCachedComic: (item) {
                       Navigator.of(context).pop();
                       onOpenCachedComic(item);
@@ -206,8 +212,7 @@ class DownloadManagementPage extends StatelessWidget {
                 child: ListenableBuilder(
                   listenable: Listenable.merge([
                     storageStateListenable,
-                    storageBusyListenable,
-                    migrationProgressListenable,
+                    storageActivity,
                   ]),
                   builder: (context, _) => _StorageSection(
                     state: storageStateListenable.value,
@@ -240,16 +245,9 @@ class DownloadManagementPage extends StatelessWidget {
         title: const Text('下载管理'),
         actions: <Widget>[
           ListenableBuilder(
-            listenable: Listenable.merge(<Listenable>[
-              storageBusyListenable,
-              migrationProgressListenable,
-            ]),
+            listenable: storageActivity,
             builder: (BuildContext context, Widget? _) => TextButton.icon(
-              onPressed:
-                  storageBusyListenable.value ||
-                      migrationProgressListenable.value != null
-                  ? null
-                  : onImportArchive,
+              onPressed: _canTransferArchives ? onImportArchive : null,
               icon: const Icon(Icons.file_upload_outlined),
               label: const Text('导入'),
             ),

@@ -60,12 +60,12 @@ class _SurfaceHeader extends StatelessWidget {
 }
 
 ShapeDecoration _surfaceDecoration(BuildContext context) {
-  final ColorScheme colorScheme = Theme.of(context).colorScheme;
+  final ThemeData theme = Theme.of(context);
+  final ColorScheme colorScheme = theme.colorScheme;
   final bool isLight = colorScheme.brightness == Brightness.light;
-  final bool isWideLayout = usesWideLayout(context);
   final bool useGlassEffect =
-      isWideLayout &&
-      Theme.of(context).scaffoldBackgroundColor == Colors.transparent;
+      usesWideLayout(context) &&
+      theme.scaffoldBackgroundColor == Colors.transparent;
 
   final Color cardColor = useGlassEffect
       ? colorScheme.surface.withValues(alpha: 0.58)
@@ -184,15 +184,14 @@ class SettingsSelectRow<T> extends StatelessWidget {
   final List<DropdownMenuItem<T>> items;
   final ValueChanged<T?> onChanged;
 
+  Iterable<_SelectItem<T>> get _options =>
+      items.map(_SelectItem<T>.fromDropdownItem);
+
   @override
   Widget build(BuildContext context) {
-    final _SelectItem<T>? selectedItem = items
-        .map(_SelectItem<T>.fromDropdownItem)
-        .cast<_SelectItem<T>?>()
-        .firstWhere(
-          (_SelectItem<T>? item) => item?.value == value,
-          orElse: () => null,
-        );
+    final selectedItem = _options
+        .where((item) => item.value == value)
+        .firstOrNull;
 
     return _SettingsRow(
       label: label,
@@ -220,9 +219,7 @@ class SettingsSelectRow<T> extends StatelessWidget {
   }
 
   Future<void> _showSelectorSheet(BuildContext context) async {
-    final List<_SelectItem<T>> options = items
-        .map(_SelectItem<T>.fromDropdownItem)
-        .toList(growable: false);
+    final options = _options.toList(growable: false);
     final T? nextValue = await showModalBottomSheet<T>(
       context: context,
       showDragHandle: true,

@@ -252,6 +252,51 @@ class _ComicCardInkState extends State<ComicCardInk> {
   }
 }
 
+class ComicCardCover extends StatelessWidget {
+  const ComicCardCover({required this.child, required this.badge, super.key});
+
+  final Widget child;
+  final String badge;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(16),
+      child: badge.isEmpty
+          ? child
+          : Stack(
+              fit: StackFit.expand,
+              children: <Widget>[
+                child,
+                Positioned(
+                  left: 8,
+                  top: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: colors.secondary,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      ChineseConverter.instance.convert(badge),
+                      style: TextStyle(
+                        color: colors.onSecondary,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+}
+
 class ComicCardTile extends StatefulWidget {
   const ComicCardTile({
     required this.item,
@@ -309,45 +354,16 @@ class _ComicCardTileState extends State<ComicCardTile> {
       children: <Widget>[
         AspectRatio(
           aspectRatio: _comicCoverAspectRatio,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: Stack(
-              children: <Widget>[
-                Positioned.fill(
-                  child: !isWideLayout
-                      ? cover
-                      : AnimatedScale(
-                          scale: _isHovered ? 1.05 : 1.0,
-                          duration: const Duration(milliseconds: 280),
-                          curve: Curves.easeOutCubic,
-                          child: cover,
-                        ),
-                ),
-                if (widget.item.badge.isNotEmpty)
-                  Positioned(
-                    left: 8,
-                    top: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 5,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colorScheme.secondary,
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Text(
-                        ChineseConverter.instance.convert(widget.item.badge),
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 10,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
+          child: ComicCardCover(
+            badge: widget.item.badge,
+            child: !isWideLayout
+                ? cover
+                : AnimatedScale(
+                    scale: _isHovered ? 1.05 : 1.0,
+                    duration: const Duration(milliseconds: 280),
+                    curve: Curves.easeOutCubic,
+                    child: cover,
                   ),
-              ],
-            ),
           ),
         ),
         const SizedBox(height: _comicCoverToTitleGap),

@@ -32,90 +32,133 @@ extension _AppScreenProfileSections on _AppScreenState {
               AppConfig.routeKeyForUri(Uri.parse(page.uri)) ==
                   AppConfig.routeKeyForUri(_currentUri)))
         _hPaddedSliver(
-          ProfilePageView(
-            page: page,
-            onAuthenticate: _openAuthFlow,
-            onLogout: _logout,
-            onOpenComic: _navigateToHref,
-            onOpenHistory: (ProfileHistoryItem item) {
-              final String targetHref = item.chapterHref.isNotEmpty
-                  ? item.chapterHref
-                  : item.comicHref;
-              _navigateToHref(targetHref);
-            },
-            onOpenCollections: () =>
-                _openProfileSubview(ProfileSubview.collections),
-            onOpenHistoryPage: () =>
-                _openProfileSubview(ProfileSubview.history),
-            onOpenCachedComicPage: () =>
-                _openProfileSubview(ProfileSubview.cached),
-            onOpenBlockedPage: () =>
-                _openProfileSubview(ProfileSubview.blocked),
-            onOpenCollectionsPage: (int page) =>
-                _openProfileSubview(ProfileSubview.collections, page: page),
-            onOpenHistoryPageNumber: (int page) =>
-                _openProfileSubview(ProfileSubview.history, page: page),
-            onOpenBlockedPageNumber: (int page) =>
-                _openProfileSubview(ProfileSubview.blocked, page: page),
-            isLoading: _isLoading,
-            isCachedComicsLoading: _library.cachedComicsLoadingNotifier.value,
-            hostManager: _services.hostManager,
-            isRefreshingHosts: _shell.isUpdatingHostSettings,
-            onRefreshHosts: _refreshHostSettings,
-            onUseAutomaticHostSelection: _useAutomaticHostSelection,
-            onSelectHost: _selectHost,
-            onAddHost: _addHost,
-            onDeleteHost: _deleteHost,
-            chineseConversionMode: _preferencesController.chineseConversionMode,
-            onChineseConversionModeChanged: (ChineseConversionMode mode) {
-              unawaited(_preferencesController.setChineseConversionMode(mode));
-            },
-            themePreference: _preferencesController.themePreference,
-            onThemePreferenceChanged: (AppThemePreference preference) {
-              unawaited(_preferencesController.setThemePreference(preference));
-            },
-            wallpaperPreferences: _preferencesController.wallpaperPreferences,
-            wallpaperActions: buildWallpaperActions(
-              preferencesController: _preferencesController,
-              showError: (String message) {
-                if (!mounted) {
-                  return;
-                }
-                ScaffoldMessenger.of(
-                  context,
-                ).showSnackBar(SnackBar(content: Text(message)));
+          CollectionUpdateBuilder(
+            items: view.showsCollections
+                ? page.collections
+                : const <ProfileLibraryItem>[],
+            scope: _services.session.authScope,
+            online: !_reachability.isOffline,
+            revision: _library.viewedCatalogRevision,
+            refreshRequest: _library.collectionRefreshRequest,
+            store: _services.localLibraryStore,
+            repository: _pageRepository,
+            builder: (updatedHrefs) => ProfilePageView(
+              page: page,
+              updatedCollectionHrefs: updatedHrefs,
+              onOpenUpdatedComic: (href) =>
+                  unawaited(_openHref(href, bypassCache: true)),
+              onAuthenticate: _openAuthFlow,
+              onLogout: _logout,
+              onOpenComic: _navigateToHref,
+              onOpenHistory: (ProfileHistoryItem item) {
+                final String targetHref = item.chapterHref.isNotEmpty
+                    ? item.chapterHref
+                    : item.comicHref;
+                _navigateToHref(targetHref);
+              },
+              onOpenCollections: () =>
+                  _openProfileSubview(ProfileSubview.collections),
+              onOpenHistoryPage: () =>
+                  _openProfileSubview(ProfileSubview.history),
+              onOpenCachedComicPage: () =>
+                  _openProfileSubview(ProfileSubview.cached),
+              onOpenBlockedPage: () =>
+                  _openProfileSubview(ProfileSubview.blocked),
+              onOpenCollectionsPage: (int page) =>
+                  _openProfileSubview(ProfileSubview.collections, page: page),
+              onOpenHistoryPageNumber: (int page) =>
+                  _openProfileSubview(ProfileSubview.history, page: page),
+              onOpenBlockedPageNumber: (int page) =>
+                  _openProfileSubview(ProfileSubview.blocked, page: page),
+              isLoading: _isLoading,
+              isCachedComicsLoading: _library.cachedComicsLoadingNotifier.value,
+              hostManager: _services.hostManager,
+              isRefreshingHosts: _shell.busyActions.contains(
+                ShellAction.hostSettings,
+              ),
+              onRefreshHosts: _refreshHostSettings,
+              onUseAutomaticHostSelection: _useAutomaticHostSelection,
+              onSelectHost: _selectHost,
+              onAddHost: _addHost,
+              onDeleteHost: _deleteHost,
+              chineseConversionMode:
+                  _preferencesController.chineseConversionMode,
+              onChineseConversionModeChanged: (ChineseConversionMode mode) {
+                unawaited(
+                  _preferencesController.setChineseConversionMode(mode),
+                );
+              },
+              themePreference: _preferencesController.themePreference,
+              onThemePreferenceChanged: (AppThemePreference preference) {
+                unawaited(
+                  _preferencesController.setThemePreference(preference),
+                );
+              },
+              wallpaperPreferences: _preferencesController.wallpaperPreferences,
+              wallpaperActions: buildWallpaperActions(
+                preferencesController: _preferencesController,
+                showError: (String message) {
+                  if (!mounted) {
+                    return;
+                  }
+                  ScaffoldMessenger.of(
+                    context,
+                  ).showSnackBar(SnackBar(content: Text(message)));
+                },
+              ),
+              versionLabel: _appVersionLabel,
+              isCheckingForUpdates: _shell.busyActions.contains(
+                ShellAction.checkUpdates,
+              ),
+              onCheckForUpdates: () {
+                unawaited(_checkForUpdates());
+              },
+              onOpenProjectRepository: () {
+                unawaited(_launchExternalUri(AppUpdateChecker.repositoryUri));
+              },
+              afterContinueReading: _buildDownloadManagementEntry(),
+              cachedComicCards: _library.cachedComics.map(_cachedComicCard),
+              cachedMetadata: view == ProfileSubview.cached
+                  ? (
+                      hasSubtitle: true,
+                      hasSecondary: _library.cachedComics.any(
+                        (comic) =>
+                            comic
+                                .chapters
+                                .firstOrNull
+                                ?.chapterTitle
+                                .isNotEmpty ??
+                            false,
+                      ),
+                    )
+                  : null,
+              activeSubview: view,
+              onOpenCachedComic: _openCachedComicFromProfile,
+              onDeleteCachedComic: _deleteCachedComicFromProfile,
+              onDeleteHistory: _deleteLocalHistoryFromProfile,
+              onRemoveBlocked: (BlockedContentItem item) {
+                unawaited(_removeBlockedContent(item));
               },
             ),
-            versionLabel: _appVersionLabel,
-            isCheckingForUpdates: _shell.isCheckingForUpdates,
-            onCheckForUpdates: () {
-              unawaited(_checkForUpdates());
-            },
-            onOpenProjectRepository: () {
-              unawaited(_openProjectRepository());
-            },
-            afterContinueReading: _buildDownloadManagementEntry(),
-            cachedComicCards: _library.cachedComics.map(_cachedComicCard),
-            cachedMetadata: view == ProfileSubview.cached
-                ? (
-                    hasSubtitle: true,
-                    hasSecondary: _library.cachedComics.any(
-                      (comic) =>
-                          comic.chapters.firstOrNull?.chapterTitle.isNotEmpty ??
-                          false,
-                    ),
-                  )
-                : null,
-            activeSubview: view,
-            onOpenCachedComic: _openCachedComicFromProfile,
-            onDeleteCachedComic: _deleteCachedComicFromProfile,
-            onDeleteHistory: _deleteLocalHistoryFromProfile,
-            onRemoveBlocked: (BlockedContentItem item) {
-              unawaited(_removeBlockedContent(item));
-            },
           ),
         ),
     ];
+  }
+
+  Future<void> _recordViewedCatalog(DetailPageData page) async {
+    try {
+      await _services.localLibraryStore.recordViewedCatalog(
+        _services.session.authScope,
+        page,
+      );
+      if (!mounted) return;
+      _library.viewedCatalogRevision++;
+      if (_page is ProfilePageData) _setStateIfMounted();
+    } catch (error) {
+      DebugTrace.log('collection.record_catalog_failed', {
+        'error': error.toString(),
+      });
+    }
   }
 
   Widget _buildDownloadManagementEntry() {
@@ -238,11 +281,9 @@ extension _AppScreenProfileSections on _AppScreenState {
   }
 
   CachedComicLibraryEntry? _cachedComicByCardKey(String key) {
-    return _library.cachedComics.cast<CachedComicLibraryEntry?>().firstWhere(
-      (CachedComicLibraryEntry? item) =>
-          item != null && _cachedComicCardKey(item) == key,
-      orElse: () => null,
-    );
+    return _library.cachedComics
+        .where((item) => _cachedComicCardKey(item) == key)
+        .firstOrNull;
   }
 
   void _openCachedComicFromProfile(String key) {
@@ -263,17 +304,14 @@ extension _AppScreenProfileSections on _AppScreenState {
       intent: NavigationIntent.push,
       preserveVisiblePage: false,
     );
-    _applyLoadedPage(
-      localPage,
-      requestContext: requestContext,
-      switchToTab: _shouldActivateAsyncResultTab(requestContext.targetTabIndex),
-    );
-    if (item.comicHref.trim().isNotEmpty && !isLocalComic(item.comicHref)) {
+    _applyLoadedPage(localPage, requestContext: requestContext);
+    if (!_reachability.isOffline &&
+        item.comicHref.trim().isNotEmpty &&
+        !isLocalComic(item.comicHref)) {
       unawaited(
         _refreshCachedComicDetail(
-          item,
-          targetTabIndex: targetTabIndex,
-          routeKey: AppConfig.routeKeyForUri(targetUri),
+          AppConfig.rewriteToCurrentHost(targetUri),
+          requestContext,
         ),
       );
     }
@@ -293,9 +331,7 @@ extension _AppScreenProfileSections on _AppScreenState {
 
   Future<void> _removeBlockedContent(BlockedContentItem item) async {
     await _services.blockedContentStore.unblock(item);
-    if (mounted) {
-      _showNotice('已解除屏蔽');
-    }
+    _showNotice('已解除屏蔽');
   }
 
   Future<void> _confirmDeleteLocalHistory(String comicHref) async {
@@ -352,50 +388,45 @@ extension _AppScreenProfileSections on _AppScreenState {
               page: activePage - 1,
             )
           : _currentUri;
-      await _loadProfilePage(
-        targetUri: targetUri,
-        forceRefresh: true,
+      await _loadUri(
+        targetUri,
+        bypassCache: true,
         preserveVisiblePage: true,
         historyMode: NavigationIntent.preserve,
       );
     } catch (_) {
-      if (mounted) {
-        _showNotice('删除失败，请稍后重试');
-      }
+      _showNotice('删除失败，请稍后重试');
     }
   }
 
   Future<void> _refreshCachedComicDetail(
-    CachedComicLibraryEntry item, {
-    required int targetTabIndex,
-    required String routeKey,
-  }) async {
-    final String href = item.comicHref.trim();
-    if (href.isEmpty) {
-      return;
-    }
+    Uri targetUri,
+    NavigationRequestContext requestContext,
+  ) async {
+    final preparation = _createPagePreparation(
+      authScope: _authScopeForUri(targetUri),
+      isRequestCurrent: () => _canCommitRequest(requestContext),
+    );
     try {
-      final Uri targetUri = AppConfig.rewriteToCurrentHost(Uri.parse(href));
-      final SitePage freshPage = await _pageRepository.loadFresh(
-        targetUri,
-        authScope: _pageQueryKeyForUri(targetUri).authScope,
+      final freshPage = await preparation.prepare(
+        _pageRepository.loadFresh(
+          targetUri,
+          authScope: preparation.authScope,
+          requestContext: requestContext,
+        ),
       );
-      if (!mounted || freshPage is! DetailPageData) {
-        return;
-      }
-      final PrimaryTabRouteEntry entry = _tabSessionStore.currentEntry(
-        targetTabIndex,
-      );
-      if (entry.routeKey != routeKey) {
-        return;
-      }
+      if (freshPage is! DetailPageData) return;
       _applyLoadedPage(
         freshPage,
-        targetTabIndex: targetTabIndex,
-        switchToTab: false,
+        requestContext: requestContext,
+        backgroundRefresh: true,
       );
-    } catch (_) {
-      return;
+    } catch (error) {
+      if (preparation.isCurrent && error is! SupersededPageLoadException) {
+        unawaited(
+          _checkFailedRequest(requestContext, targetUri.host, error: error),
+        );
+      }
     }
   }
 }

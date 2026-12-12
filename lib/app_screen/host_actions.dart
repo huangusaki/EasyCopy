@@ -1,54 +1,101 @@
 part of '../app_screen.dart';
 
 extension _AppScreenHostActions on _AppScreenState {
-  Future<void> _refreshHostsAfterBootstrap() {
-    final Future<void>? activeTask = _shell.backgroundHostRefreshTask;
-    if (activeTask != null) {
-      return activeTask;
-    }
-    final Future<void> refreshTask = _runBootstrapHostRefresh();
-    _shell.backgroundHostRefreshTask = refreshTask;
-    return refreshTask.whenComplete(() {
-      if (identical(_shell.backgroundHostRefreshTask, refreshTask)) {
-        _shell.backgroundHostRefreshTask = null;
-      }
-    });
+  bool get _siteMonitorInForeground {
+    final state = WidgetsBinding.instance.lifecycleState;
+    return state == null ||
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
   }
 
-  Future<void> _runBootstrapHostRefresh() async {
-    final String previousHost = _services.hostManager.currentHost;
-    final DateTime? previousCheckedAt =
-        _services.hostManager.probeSnapshot?.checkedAt;
-    DebugTrace.log('host.bootstrap_probe_start', <String, Object?>{
-      'bootId': _shell.bootId,
-      'currentHost': previousHost,
-      'checkedAt': previousCheckedAt?.toIso8601String(),
-    });
+  Future<void> _checkFailedRequest(
+    NavigationRequestContext request,
+    String failedHost, {
+    required Object error,
+  }) async {
+    bool stillCurrent() =>
+        _siteMonitorInForeground &&
+        !_reachability.isOffline &&
+        _canCommitRequest(request);
+    final failedDuringFailover = _shell.isFailingOver;
+    await _reachability.check();
+    if (failedDuringFailover || !stillCurrent() || _shell.isFailingOver) return;
+    final hosts = _services.hostManager;
+    _shell.isFailingOver = true;
     try {
-      await _services.hostManager.refreshProbes();
-      final String nextHost = _services.hostManager.currentHost;
-      final DateTime? nextCheckedAt =
-          _services.hostManager.probeSnapshot?.checkedAt;
-      final bool hostChanged = nextHost != previousHost;
-      if (hostChanged) {
-        await _syncHostCookies();
+      // 入口能响应 HEAD 时，实际页面仍可能遇到连接错误，沿用备用域名测速。
+      bool canFailOver() =>
+          hosts.currentHost == failedHost && hosts.sessionPinnedHost == null;
+      if (canFailOver() && _isRecoverableNetworkError(error.toString())) {
+        await hosts.refreshProbes(force: true);
+        if (stillCurrent() && canFailOver()) {
+          await hosts.failover(refresh: false);
+        }
       }
-      DebugTrace.log('host.bootstrap_probe_complete', <String, Object?>{
-        'bootId': _shell.bootId,
-        'previousHost': previousHost,
-        'nextHost': nextHost,
-        'hostChanged': hostChanged,
-        'checkedAt': nextCheckedAt?.toIso8601String(),
-      });
-      if (!mounted || (!hostChanged && nextCheckedAt == previousCheckedAt)) {
-        return;
-      }
-      _mutateSessionState(() {}, syncSearch: false);
+      if (!stillCurrent() || hosts.currentHost == failedHost) return;
+      await _syncHostCookies();
+      if (!stillCurrent()) return;
+      _showNotice('已切换到备用站点');
+      await _reloadCurrentRoute(bypassCache: true);
     } catch (error) {
-      DebugTrace.log('host.bootstrap_probe_failed', <String, Object?>{
+      DebugTrace.log('host.recovery_failed', {'error': error.toString()});
+    } finally {
+      _shell.isFailingOver = false;
+    }
+  }
+
+  bool get _currentPageUsesSite {
+    if (isLocalComic(_currentUri.toString())) return false;
+    if (!isProfileUri(_currentUri)) return true;
+    return _services.session.isAuthenticated &&
+        !AppConfig.profileSubviewForUri(_currentUri).isLocalOnly;
+  }
+
+  void _handleReachabilityChanged(bool offline) {
+    if (!mounted) return;
+    final usesSite = _currentPageUsesSite;
+    final reload =
+        usesSite &&
+        (!_isReaderMode || _isLoading) &&
+        (!offline || _isLoading || _errorMessage != null);
+    if (offline) {
+      _pageRepository.discardPendingLoads();
+      if (usesSite) {
+        _abandonCurrentRequest(_nav.selectedIndex, phase: 'network-offline');
+      }
+    }
+    _setStateIfMounted();
+    _showNotice(offline ? '已切换到无网络模式' : '网络已恢复');
+    if (reload) {
+      unawaited(_reloadCurrentRoute(bypassCache: !offline));
+    } else if (!offline && _isReaderMode) {
+      _ui.readerScreenKey.currentState?.retryNetworkImages();
+    }
+  }
+
+  Future<void> _reloadCurrentRoute({required bool bypassCache}) => _loadUri(
+    _currentUri,
+    bypassCache: bypassCache,
+    preserveVisiblePage: _page != null,
+    targetTabIndexOverride: _nav.selectedIndex,
+    historyMode: NavigationIntent.preserve,
+  );
+
+  Future<void> _refreshHostsAfterBootstrap() async {
+    final hosts = _services.hostManager;
+    final previousHost = hosts.currentHost;
+    final previousCheck = hosts.probeSnapshot?.checkedAt;
+    try {
+      await hosts.refreshProbes();
+      final changed = hosts.currentHost != previousHost;
+      if (changed) await _syncHostCookies();
+      if (changed || hosts.probeSnapshot?.checkedAt != previousCheck) {
+        _setStateIfMounted();
+      }
+    } catch (error) {
+      DebugTrace.log('host.bootstrap_probe_failed', {
         'bootId': _shell.bootId,
         'currentHost': previousHost,
-        'checkedAt': previousCheckedAt?.toIso8601String(),
         'error': error.toString(),
       });
     }
@@ -56,256 +103,107 @@ extension _AppScreenHostActions on _AppScreenState {
 
   Future<void> _loadAppVersionInfo() async {
     try {
-      final PackageInfo packageInfo = await PackageInfo.fromPlatform();
-      if (!mounted) {
-        _shell.appVersion = packageInfo.version.trim();
-        return;
-      }
-      _setStateIfMounted(() {
-        _shell.appVersion = packageInfo.version.trim();
-      });
-    } catch (_) {
-      // 包信息不可用时保留占位值。
+      final packageInfo = await PackageInfo.fromPlatform();
+      _setStateIfMounted(() => _shell.appVersion = packageInfo.version.trim());
+    } catch (error) {
+      DebugTrace.log('app.version_failed', {'error': error.toString()});
     }
   }
 
-  Future<void> _runExclusive({
-    required bool Function() isBusy,
-    required void Function(bool value) setBusy,
-    required Future<void> Function() action,
-  }) async {
-    if (isBusy()) {
-      return;
-    }
-    _mutateSessionState(() => setBusy(true), syncSearch: false);
-    try {
-      await action();
-    } finally {
-      if (mounted) {
-        _mutateSessionState(() => setBusy(false), syncSearch: false);
-      } else {
-        setBusy(false);
-      }
-    }
-  }
-
-  Future<void> _checkForUpdates() async {
-    if (_shell.isCheckingForUpdates) {
-      return;
-    }
-    if (_shell.appVersion.isEmpty) {
-      await _loadAppVersionInfo();
-    }
-    final String currentVersion = _shell.appVersion.trim();
-    if (currentVersion.isEmpty) {
-      _showNotice('版本信息不可用');
-      return;
-    }
-
-    await _runExclusive(
-      isBusy: () => _shell.isCheckingForUpdates,
-      setBusy: (bool value) => _shell.isCheckingForUpdates = value,
-      action: () async {
+  Future<void> _checkForUpdates() =>
+      _runExclusive(ShellAction.checkUpdates, () async {
+        if (_shell.appVersion.isEmpty) await _loadAppVersionInfo();
+        final currentVersion = _shell.appVersion;
+        if (currentVersion.isEmpty) {
+          _showNotice('版本信息不可用');
+          return;
+        }
         try {
-          final AppUpdateInfo updateInfo = await AppUpdateChecker.instance
-              .checkForUpdates(currentVersion: currentVersion);
-          if (!mounted) {
-            return;
-          }
-          if (!updateInfo.hasUpdate) {
+          final update = await AppUpdateChecker.instance.checkForUpdates(
+            currentVersion: currentVersion,
+          );
+          if (!mounted) return;
+          if (!update.hasUpdate) {
             _showNotice('已是最新版本');
             return;
           }
-          final bool shouldOpenRelease = await _confirmDialog(
+          if (await _confirmDialog(
             title: '发现新版本',
-            content:
-                '${updateInfo.currentVersion} -> ${updateInfo.latestVersion}',
+            content: '${update.currentVersion} -> ${update.latestVersion}',
             confirmLabel: '前往',
-          );
-          if (shouldOpenRelease) {
-            await _launchExternalUri(updateInfo.releaseUri);
+          )) {
+            await _launchExternalUri(update.releaseUri);
           }
         } catch (_) {
-          if (mounted) {
-            _showNotice('检查更新失败');
-          }
+          _showNotice('检查更新失败');
         }
-      },
-    );
-  }
-
-  Future<void> _openProjectRepository() async {
-    await _launchExternalUri(AppUpdateChecker.repositoryUri);
-  }
+      });
 
   Future<void> _launchExternalUri(Uri uri) async {
     try {
-      final bool launched = await launchUrl(
-        uri,
-        mode: LaunchMode.externalApplication,
-      );
-      if (!launched && mounted) {
-        _showNotice('打开失败');
-      }
-    } catch (_) {
-      if (mounted) {
-        _showNotice('打开失败');
-      }
+      if (await launchUrl(uri, mode: LaunchMode.externalApplication)) return;
+    } catch (error) {
+      DebugTrace.log('app.launch_failed', {'error': error.toString()});
     }
+    _showNotice('打开失败');
   }
 
-  Future<void> _refreshHostSettings() {
-    return _runExclusive(
-      isBusy: () => _shell.isUpdatingHostSettings,
-      setBusy: (bool value) => _shell.isUpdatingHostSettings = value,
-      action: () async {
-        try {
-          await _services.hostManager.refreshProbes(force: true);
-          await _syncHostCookies();
-          if (!mounted) {
-            return;
-          }
-          final bool isPinned = _services.hostManager.sessionPinnedHost != null;
-          _showNotice(
-            isPinned
-                ? '测速完成，当前仍手动锁定到域名 ${_services.hostManager.currentHost}'
-                : '测速完成，已自动选择 ${_services.hostManager.currentHost}',
-          );
-        } catch (_) {
-          if (mounted) {
-            _showNotice('测速失败，请稍后重试');
-          }
-        }
-      },
-    );
-  }
-
-  Future<void> _selectHost(String host) {
-    final String normalizedHost = host.trim().toLowerCase();
-    if (normalizedHost.isEmpty) {
-      return Future<void>.value();
+  Future<void> _updateHostSettings(
+    String action,
+    Future<String> Function(HostManager hosts) change,
+  ) => _runExclusive(ShellAction.hostSettings, () async {
+    final hosts = _services.hostManager;
+    final previous = hosts.currentHost;
+    try {
+      final message = await change(hosts);
+      if (hosts.currentHost != previous) {
+        await _syncHostCookies();
+        unawaited(_reachability.check());
+      }
+      _showNotice(message);
+    } catch (error) {
+      _showNotice(error is StateError ? error.message : '$action失败，请稍后重试');
     }
-    return _runExclusive(
-      isBusy: () => _shell.isUpdatingHostSettings,
-      setBusy: (bool value) => _shell.isUpdatingHostSettings = value,
-      action: () async {
-        try {
-          await _services.hostManager.pinSessionHost(normalizedHost);
-          await _syncHostCookies();
-          if (mounted) {
-            _showNotice('已切换到 $normalizedHost');
-          }
-        } catch (error) {
-          if (mounted) {
-            final String message = error is StateError
-                ? error.message.toString()
-                : '切换域名失败，请稍后重试';
-            _showNotice(message);
-          }
-          rethrow;
-        }
-      },
-    );
-  }
+  });
+
+  Future<void> _refreshHostSettings() =>
+      _updateHostSettings('测速', (hosts) async {
+        await hosts.refreshProbes(force: true);
+        return hosts.sessionPinnedHost != null
+            ? '测速完成，当前仍手动锁定到域名 ${hosts.currentHost}'
+            : '测速完成，已自动选择 ${hosts.currentHost}';
+      });
+
+  Future<void> _selectHost(String host) =>
+      _updateHostSettings('切换域名', (hosts) async {
+        await hosts.pinSessionHost(host);
+        return '已切换到 ${hosts.currentHost}';
+      });
 
   Future<String> _addHost(String value) async {
-    final String input = value.trim();
-    if (input.isEmpty) {
-      return '';
-    }
-    if (_shell.isUpdatingHostSettings) {
-      return '';
-    }
-    _mutateSessionState(
-      () => _shell.isUpdatingHostSettings = true,
-      syncSearch: false,
-    );
-    try {
-      final String normalizedHost = await _services.hostManager.addCustomHost(
-        input,
-      );
-      if (mounted) {
-        _showNotice('已添加 $normalizedHost');
-        _mutateSessionState(() {}, syncSearch: false);
-      }
-      return normalizedHost;
-    } catch (error) {
-      if (mounted) {
-        final String message = error is StateError
-            ? error.message.toString()
-            : '添加域名失败，请稍后重试';
-        _showNotice(message);
-      }
-      return '';
-    } finally {
-      if (mounted) {
-        _mutateSessionState(
-          () => _shell.isUpdatingHostSettings = false,
-          syncSearch: false,
-        );
-      } else {
-        _shell.isUpdatingHostSettings = false;
-      }
-    }
+    var added = '';
+    await _updateHostSettings('添加域名', (hosts) async {
+      added = await hosts.addCustomHost(value);
+      return '已添加 $added';
+    });
+    return added;
   }
 
-  Future<void> _deleteHost(String host) {
-    final String normalizedHost = host.trim().toLowerCase();
-    if (normalizedHost.isEmpty) {
-      return Future<void>.value();
-    }
-    return _runExclusive(
-      isBusy: () => _shell.isUpdatingHostSettings,
-      setBusy: (bool value) => _shell.isUpdatingHostSettings = value,
-      action: () async {
-        final String previousHost = _services.hostManager.currentHost;
-        try {
-          await _services.hostManager.deleteHost(normalizedHost);
-          final String currentHost = _services.hostManager.currentHost;
-          if (currentHost != previousHost) {
-            await _syncHostCookies();
-          }
-          if (mounted) {
-            _showNotice(
-              currentHost == previousHost
-                  ? '已删除 $normalizedHost'
-                  : '已删除 $normalizedHost，当前域名 $currentHost',
-            );
-          }
-        } catch (error) {
-          if (mounted) {
-            final String message = error is StateError
-                ? error.message.toString()
-                : '删除域名失败，请稍后重试';
-            _showNotice(message);
-          }
-          rethrow;
-        }
-      },
-    );
-  }
+  Future<void> _deleteHost(String host) =>
+      _updateHostSettings('删除域名', (hosts) async {
+        final previous = hosts.currentHost;
+        await hosts.deleteHost(host);
+        return hosts.currentHost == previous
+            ? '已删除 $host'
+            : '已删除 $host，当前域名 ${hosts.currentHost}';
+      });
 
-  Future<void> _useAutomaticHostSelection() {
-    return _runExclusive(
-      isBusy: () => _shell.isUpdatingHostSettings,
-      setBusy: (bool value) => _shell.isUpdatingHostSettings = value,
-      action: () async {
-        try {
-          await _services.hostManager.clearSessionPin();
-          await _services.hostManager.refreshProbes(force: true);
-          await _syncHostCookies();
-          if (mounted) {
-            _showNotice('已恢复自动选择，当前域名 ${_services.hostManager.currentHost}');
-          }
-        } catch (_) {
-          if (mounted) {
-            _showNotice('恢复自动选择失败，请稍后重试');
-          }
-          rethrow;
-        }
-      },
-    );
-  }
+  Future<void> _useAutomaticHostSelection() =>
+      _updateHostSettings('恢复自动选择', (hosts) async {
+        await hosts.clearSessionPin();
+        await hosts.refreshProbes(force: true);
+        return '已恢复自动选择，当前域名 ${hosts.currentHost}';
+      });
 
   void _showNotice(String message) {
     if (!mounted) {
@@ -314,123 +212,8 @@ extension _AppScreenHostActions on _AppScreenState {
     TopNotice.show(context, message, tone: TopNotice.toneForMessage(message));
   }
 
-  Future<void> _handleMainFrameFailure(String message) async {
-    _web.consecutiveFrameFailures += 1;
-    if (!mounted) {
-      return;
-    }
-    if (_pendingPageLoad != null) {
-      _failPendingPageLoad(message);
-    } else if (_page == null) {
-      _mutateSessionState(() {
-        _tabSessionStore.updateError(
-          _nav.selectedIndex,
-          _currentEntry.routeKey,
-          message,
-        );
-      });
-    } else {
-      _mutateSessionState(() {
-        _tabSessionStore.updateCurrent(
-          _nav.selectedIndex,
-          (PrimaryTabRouteEntry entry) =>
-              entry.copyWith(isLoading: false, clearError: true),
-        );
-      });
-      _showNotice(message);
-    }
-    if (_web.isFailingOver) {
-      return;
-    }
-    final previousProbe = _services.hostManager.probeSnapshot;
-    if (await _tryRecoverHost(message)) {
-      _web.consecutiveFrameFailures = 0;
-      return;
-    }
-    if (_services.hostManager.sessionPinnedHost != null ||
-        _web.consecutiveFrameFailures < 2) {
-      return;
-    }
-    _web.isFailingOver = true;
-    try {
-      final String previousHost = _services.hostManager.currentHost;
-      final String nextHost = await _services.hostManager.failover(
-        exclude: <String>[previousHost],
-        refresh: identical(previousProbe, _services.hostManager.probeSnapshot),
-      );
-      if (nextHost == previousHost) {
-        return;
-      }
-      await _syncHostCookies();
-      if (!mounted) {
-        return;
-      }
-      _showNotice('当前入口异常，已切换到备用站点。');
-      await _loadUri(
-        AppConfig.rewriteToCurrentHost(_currentUri),
-        preserveVisiblePage: _page != null,
-        sourceTabIndex: _nav.selectedIndex,
-        historyMode: NavigationIntent.preserve,
-      );
-      _web.consecutiveFrameFailures = 0;
-    } finally {
-      _web.isFailingOver = false;
-    }
-  }
-
-  Future<bool> _tryRecoverHost(String message) async {
-    if (_services.hostManager.sessionPinnedHost != null ||
-        !_isRecoverableNetworkError(message)) {
-      return false;
-    }
-    _web.isFailingOver = true;
-    final String previousHost = _services.hostManager.currentHost;
-    try {
-      DebugTrace.log('host.auto_probe_start', <String, Object?>{
-        'bootId': _shell.bootId,
-        'currentHost': previousHost,
-        'message': message,
-      });
-      await _services.hostManager.refreshProbes(force: true);
-      final String nextHost = _services.hostManager.currentHost;
-      DebugTrace.log('host.auto_probe_complete', <String, Object?>{
-        'bootId': _shell.bootId,
-        'previousHost': previousHost,
-        'nextHost': nextHost,
-      });
-      if (nextHost == previousHost) {
-        return false;
-      }
-      await _syncHostCookies();
-      if (!mounted) {
-        return true;
-      }
-      _showNotice('网络异常，已自动切换到 $nextHost');
-      await _loadUri(
-        AppConfig.rewriteToCurrentHost(_currentUri),
-        preserveVisiblePage: _page != null,
-        sourceTabIndex: _nav.selectedIndex,
-        historyMode: NavigationIntent.preserve,
-      );
-      return true;
-    } catch (error) {
-      DebugTrace.log('host.auto_probe_failed', <String, Object?>{
-        'bootId': _shell.bootId,
-        'currentHost': previousHost,
-        'message': message,
-        'error': error.toString(),
-      });
-      return false;
-    } finally {
-      _web.isFailingOver = false;
-    }
-  }
-
   bool _isRecoverableNetworkError(String message) {
     final String normalized = message.trim().toLowerCase();
-    if (normalized.isEmpty) {
-      return false;
-    }
     const List<String> networkErrorKeywords = <String>[
       'err_connection_reset',
       'err_connection_closed',
@@ -456,7 +239,6 @@ extension _AppScreenHostActions on _AppScreenState {
   }
 
   Future<void> _syncHostCookies() async {
-    if (!PlatformCapabilities.usesMobileWebView) return;
     final WebViewCookieManager? cookieManager = _ui.cookieManager;
     if (cookieManager == null) return;
     await _services.session.ensureInitialized();

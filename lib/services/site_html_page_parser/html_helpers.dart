@@ -33,6 +33,23 @@ extension _SiteHtmlHelpers on SiteHtmlPageParser {
         .toList(growable: false);
   }
 
+  List<LinkAction> _collectLinks(
+    Uri uri,
+    Iterable<dom.Element> anchors, {
+    bool tags = false,
+  }) {
+    final links = <LinkAction>[];
+    for (final anchor in anchors) {
+      final text = _text(anchor);
+      final label = tags && text.startsWith('#') ? text.substring(1) : text;
+      final href = _linkUrl(uri, anchor);
+      if (label.isNotEmpty && href.isNotEmpty) {
+        links.add(LinkAction(label: label, href: href));
+      }
+    }
+    return links.toList(growable: false);
+  }
+
   List<ChapterData> _collectChapterLinks(Object root, Uri uri) {
     return _uniqueBy<ChapterData>(
       _querySelectorAll(root, 'a[href*="/chapter/"]').map((dom.Element anchor) {
@@ -72,20 +89,18 @@ extension _SiteHtmlHelpers on SiteHtmlPageParser {
     return labels;
   }
 
-  List<Map<String, Object?>> _chapterGroupMaps(Object? rawGroups) {
-    if (rawGroups is Map) {
-      return rawGroups.values
-          .whereType<Map>()
-          .map(asStringKeyMap)
-          .toList(growable: false);
-    }
-    if (rawGroups is List) {
-      return rawGroups
-          .whereType<Map>()
-          .map(asStringKeyMap)
-          .toList(growable: false);
-    }
-    return const <Map<String, Object?>>[];
+  Iterable<Map<String, Object?>> _chapterGroupMaps(Object? rawGroups) {
+    final groups = rawGroups is Map
+        ? rawGroups.values
+        : asObjectList(rawGroups);
+    return groups.whereType<Map>().map(asStringKeyMap);
+  }
+
+  List<ChapterData> _flattenChapters(List<ChapterGroupData> groups) {
+    return _uniqueBy<ChapterData>(
+      groups.expand((group) => group.chapters),
+      (chapter) => chapter.href,
+    );
   }
 
   String _normalizeGroupName(String name, {required String pathWord}) {
@@ -162,15 +177,7 @@ extension _SiteHtmlHelpers on SiteHtmlPageParser {
   }
 
   List<String> _uniqueStrings(Iterable<String> items) {
-    final Set<String> seen = <String>{};
-    final List<String> unique = <String>[];
-    for (final String item in items.map(_cleanText)) {
-      if (item.isEmpty || !seen.add(item)) {
-        continue;
-      }
-      unique.add(item);
-    }
-    return unique;
+    return _uniqueBy<String>(items.map(_cleanText), (item) => item);
   }
 
   String _cleanText(String? value) {
@@ -250,17 +257,14 @@ extension _SiteHtmlHelpers on SiteHtmlPageParser {
         'src',
       ].map((key) => _attr(node, key)),
     );
-    if (source.isEmpty || source == '#') {
-      return '';
-    }
-    return AppConfig.resolveNavigationUri(
-      source,
-      currentUri: currentUri,
-    ).toString();
+    return _resolveUrl(currentUri, source);
   }
 
   String _linkUrl(Uri currentUri, dom.Element? node) {
-    final String href = _attr(node, 'href');
+    return _resolveUrl(currentUri, _attr(node, 'href'));
+  }
+
+  String _resolveUrl(Uri currentUri, String href) {
     if (href.isEmpty || href == '#') {
       return '';
     }
@@ -276,11 +280,10 @@ extension _SiteHtmlHelpers on SiteHtmlPageParser {
       return '';
     }
 
-    final spans = row.querySelectorAll('span');
     final dom.Element valueNode =
         _querySelector(row, '.comicParticulars-right-txt') ??
         _querySelector(row, 'p') ??
-        (spans.length > 1 ? spans[1] : null) ??
+        row.querySelectorAll('span').elementAtOrNull(1) ??
         row;
     final valueText = _text(valueNode);
     final fullText = valueText.isNotEmpty ? valueText : _text(row);
@@ -291,7 +294,7 @@ extension _SiteHtmlHelpers on SiteHtmlPageParser {
 
   dom.Element? _rowByPrefix(List<dom.Element> rows, String prefix) {
     for (final dom.Element row in rows) {
-      final String label = _text(_querySelector(row, 'span'));
+      final String label = _queryText(row, 'span');
       if (label.startsWith(prefix)) {
         return row;
       }

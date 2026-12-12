@@ -169,6 +169,7 @@ class HostManager extends ChangeNotifier {
 
   Future<void>? _initialization;
   Future<void>? _probeRefresh;
+  DateTime? _lastReachabilityScan;
   HostProbeSnapshot? _snapshot;
   late String _currentHost = _seedHosts.firstOrNull ?? '';
   String? _sessionPinnedHost;
@@ -207,6 +208,7 @@ class HostManager extends ChangeNotifier {
     }
     _initialization = null;
     _probeRefresh = null;
+    _lastReachabilityScan = null;
     _snapshot = null;
     _candidateHosts = const <String>[];
     _candidateHostAliases = const <String, List<String>>{};
@@ -216,23 +218,56 @@ class HostManager extends ChangeNotifier {
     _client.close();
   }
 
-  Future<void> refreshProbes({bool force = false}) {
+  Future<bool> checkReachability() async {
+    await ensureInitialized();
+    final String host = currentHost;
+    final bool reachable = await _canReachHost(host);
+    if (host != currentHost) return checkReachability();
+    if (reachable) {
+      _lastReachabilityScan = null;
+      return true;
+    }
+    if (_sessionPinnedHost != null || knownHosts.length < 2) return false;
+
+    // 断网时仍频繁复查当前域名，全站测速最多每分钟一次。
+    final DateTime now = _now();
+    final DateTime? lastScan = _lastReachabilityScan;
+    if (lastScan != null &&
+        now.difference(lastScan) < const Duration(minutes: 1)) {
+      return false;
+    }
+    _lastReachabilityScan = now;
+    await refreshProbes(force: true);
+    final HostProbeRecord? selected = _probeForHost(currentHost);
+    return selected != null &&
+        (selected.success || selected.statusCode != null);
+  }
+
+  Future<bool> _canReachHost(String host) async {
+    try {
+      await NetworkClient.head(
+        _client,
+        Uri.https(host, '/'),
+        headers: {'User-Agent': _userAgent, 'Cache-Control': 'no-cache'},
+        timeout: probeTimeout,
+      );
+      // 包括拒绝 HEAD 的 405 及服务端错误：收到响应即可确认网络可达。
+      return true;
+    } catch (error) {
+      if (error is TimeoutException ||
+          error is IOException ||
+          error is http.ClientException) {
+        return false;
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> refreshProbes({bool force = false}) async {
+    await ensureInitialized();
     final Future<void>? activeRefresh = _probeRefresh;
     if (activeRefresh != null) {
       return activeRefresh;
-    }
-    final Future<void> refresh = _refreshProbes(force: force);
-    _probeRefresh = refresh;
-    return refresh.whenComplete(() {
-      if (identical(_probeRefresh, refresh)) {
-        _probeRefresh = null;
-      }
-    });
-  }
-
-  Future<void> _refreshProbes({required bool force}) async {
-    if (_initialization == null) {
-      await ensureInitialized();
     }
     if (!force &&
         _snapshot != null &&
@@ -241,11 +276,14 @@ class HostManager extends ChangeNotifier {
       _updateCandidates(_snapshot!.probes);
       return;
     }
-    final List<String> hostsToProbe = knownHosts;
-    final List<HostProbeRecord> probes = hostsToProbe.isEmpty
-        ? const <HostProbeRecord>[]
-        : await Future.wait(hostsToProbe.map(_probeKnownHost));
-    final List<HostProbeRecord> ranked = _sortProbes(probes);
+    return _probeRefresh = _refreshProbes().whenComplete(
+      () => _probeRefresh = null,
+    );
+  }
+
+  Future<void> _refreshProbes() async {
+    final probes = await Future.wait(knownHosts.map(_probeKnownHost));
+    final ranked = _sortProbes(_activeProbes(probes));
     _updateCandidates(ranked);
     final String nextHost = _selectAutomaticHost(ranked);
     if (nextHost.isNotEmpty) {
@@ -395,11 +433,13 @@ class HostManager extends ChangeNotifier {
     List<HostProbeRecord> ranked,
     Set<String> excludedHosts,
   ) {
-    return ranked.cast<HostProbeRecord?>().firstWhere((HostProbeRecord? probe) {
-      return probe != null &&
-          probe.success &&
-          !excludedHosts.contains(normalizeHost(probe.host));
-    }, orElse: () => null);
+    return ranked
+        .where(
+          (probe) =>
+              probe.success &&
+              !excludedHosts.contains(normalizeHost(probe.host)),
+        )
+        .firstOrNull;
   }
 
   Uri resolvePath(String path) {
@@ -541,7 +581,7 @@ class HostManager extends ChangeNotifier {
       final http.Response response = await NetworkClient.get(
         _client,
         Uri.https(host, '/'),
-        headers: {'User-Agent': _userAgent},
+        headers: {'User-Agent': _userAgent, 'Cache-Control': 'no-cache'},
         timeout: probeTimeout,
         maxRetries: 0,
         label: 'host.probe',
@@ -721,11 +761,9 @@ class HostManager extends ChangeNotifier {
 
   HostProbeRecord? _probeForHost(String host) {
     final String normalizedHost = normalizeHost(host);
-    return _snapshot?.probes.cast<HostProbeRecord?>().firstWhere(
-      (HostProbeRecord? probe) =>
-          probe != null && normalizeHost(probe.host) == normalizedHost,
-      orElse: () => null,
-    );
+    return _snapshot?.probes
+        .where((probe) => normalizeHost(probe.host) == normalizedHost)
+        .firstOrNull;
   }
 
   List<HostProbeRecord> _upsertProbe(
@@ -744,12 +782,7 @@ class HostManager extends ChangeNotifier {
   }
 
   String _selectAutomaticHost(List<HostProbeRecord> ranked) {
-    final HostProbeRecord? nextHost = ranked
-        .cast<HostProbeRecord?>()
-        .firstWhere(
-          (HostProbeRecord? probe) => probe != null && probe.success,
-          orElse: () => null,
-        );
+    final nextHost = ranked.where((probe) => probe.success).firstOrNull;
     if (nextHost != null) {
       return normalizeHost(nextHost.host);
     }

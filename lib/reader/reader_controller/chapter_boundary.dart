@@ -68,42 +68,36 @@ class ReaderChapterBoundaryController {
     wasLoading ? notify() : notifyPull();
   }
 
-  Future<void> triggerPrevious(ReaderPageData page) async {
-    final String prevHref = page.prevHref.trim();
-    if (prevHref.isEmpty || _isLoading) {
-      clearPrevious();
-      return;
-    }
-    _isLoading = true;
-    notify();
-    try {
-      await flushProgress();
-      await onRequestChapterNavigation(
-        prevHref,
-        nextHref: page.uri,
-        catalogHref: page.catalogHref,
-        openAtEnd: true,
-      );
-    } finally {
-      reset();
-    }
-  }
+  Future<void> triggerPrevious(ReaderPageData page) =>
+      _trigger(page, previous: true);
 
-  Future<void> triggerNext(ReaderPageData page) async {
-    final String nextHref = page.nextHref.trim();
-    if (nextHref.isEmpty || _isLoading) {
-      clearNext();
+  Future<void> triggerNext(ReaderPageData page) =>
+      _trigger(page, previous: false);
+
+  Future<void> _trigger(ReaderPageData page, {required bool previous}) async {
+    final String href = (previous ? page.prevHref : page.nextHref).trim();
+    if (href.isEmpty || _isLoading) {
+      previous ? clearPrevious() : clearNext();
       return;
     }
     _isLoading = true;
     notify();
     try {
       await flushProgress();
-      await onRequestChapterNavigation(
-        nextHref,
-        prevHref: page.uri,
-        catalogHref: page.catalogHref,
-      );
+      if (previous) {
+        await onRequestChapterNavigation(
+          href,
+          nextHref: page.uri,
+          catalogHref: page.catalogHref,
+          openAtEnd: true,
+        );
+      } else {
+        await onRequestChapterNavigation(
+          href,
+          prevHref: page.uri,
+          catalogHref: page.catalogHref,
+        );
+      }
     } finally {
       reset();
     }
@@ -119,27 +113,25 @@ class ReaderChapterBoundaryController {
     controllerAtBottom,
     Axis axis = Axis.vertical,
   }) {
+    if (_isLoading) return;
     final bool hasPreviousChapter = page.prevHref.trim().isNotEmpty;
     final bool hasNextChapter = page.nextHref.trim().isNotEmpty;
     if ((!hasPreviousChapter && !hasNextChapter) ||
         isZoomLocked() ||
         notification.depth != 0 ||
-        notification.metrics.axis != axis ||
-        _isLoading) {
-      if (!_isLoading) {
-        clearPrevious();
-        clearNext();
-      }
+        notification.metrics.axis != axis) {
+      clearPrevious();
+      clearNext();
       return;
     }
 
     final bool nearChapterStart =
         hasPreviousChapter &&
-        (_metricsNearChapterStart(notification.metrics, axis: axis) ||
+        (notification.metrics.extentBefore <= _pullActivationExtent ||
             controllerAtTop(controller, tolerance: _pullActivationExtent));
     final bool nearChapterEnd =
         hasNextChapter &&
-        (_metricsNearChapterEnd(notification.metrics, axis: axis) ||
+        (notification.metrics.extentAfter <= _pullActivationExtent ||
             controllerAtBottom(controller, tolerance: _pullActivationExtent));
 
     if (notification is OverscrollNotification) {
@@ -191,45 +183,11 @@ class ReaderChapterBoundaryController {
   }
 
   void addNextDistance(double distance) {
-    _updateNextDistance(_nextDistance + distance);
+    _updateDistance(_nextDistance + distance, previous: false);
   }
 
   void addPreviousDistance(double distance) {
-    _updatePreviousDistance(_previousDistance + distance);
-  }
-
-  bool _metricsNearChapterStart(
-    ScrollMetrics metrics, {
-    required Axis axis,
-    double threshold = _pullActivationExtent,
-  }) {
-    return metrics.axis == axis && metrics.extentBefore <= threshold;
-  }
-
-  bool _metricsNearChapterEnd(
-    ScrollMetrics metrics, {
-    required Axis axis,
-    double threshold = _pullActivationExtent,
-  }) {
-    return metrics.axis == axis && metrics.extentAfter <= threshold;
-  }
-
-  bool _isForwardDrag(double dragDelta, {required Axis axis}) {
-    if (axis == Axis.vertical) return dragDelta < 0;
-    return switch (readingDirection()) {
-      ReaderReadingDirection.leftToRight => dragDelta < 0,
-      ReaderReadingDirection.rightToLeft => dragDelta > 0,
-      ReaderReadingDirection.topToBottom => false,
-    };
-  }
-
-  bool _isBackwardDrag(double dragDelta, {required Axis axis}) {
-    if (axis == Axis.vertical) return dragDelta > 0;
-    return switch (readingDirection()) {
-      ReaderReadingDirection.leftToRight => dragDelta > 0,
-      ReaderReadingDirection.rightToLeft => dragDelta < 0,
-      ReaderReadingDirection.topToBottom => false,
-    };
+    _updateDistance(_previousDistance + distance, previous: true);
   }
 
   void _handleDragDelta(
@@ -238,48 +196,42 @@ class ReaderChapterBoundaryController {
     required bool nearChapterStart,
     required bool nearChapterEnd,
   }) {
-    if (_isForwardDrag(dragDelta, axis: axis) && nearChapterEnd) {
+    final double delta = axis == Axis.vertical
+        ? dragDelta
+        : switch (readingDirection()) {
+            ReaderReadingDirection.leftToRight => dragDelta,
+            ReaderReadingDirection.rightToLeft => -dragDelta,
+            ReaderReadingDirection.topToBottom => 0,
+          };
+    if (delta < 0 && nearChapterEnd) {
       clearPrevious();
-      _updateNextDistance(_nextDistance + dragDelta.abs());
-      return;
-    }
-    if (_isBackwardDrag(dragDelta, axis: axis) && nearChapterStart) {
+      addNextDistance(-delta);
+    } else if (delta > 0 && nearChapterStart) {
       clearNext();
-      _updatePreviousDistance(_previousDistance + dragDelta.abs());
-      return;
-    }
-    if (_isBackwardDrag(dragDelta, axis: axis) && _nextDistance > 0) {
-      _updateNextDistance(_nextDistance - dragDelta.abs());
-    } else if (_isForwardDrag(dragDelta, axis: axis) && _previousDistance > 0) {
-      _updatePreviousDistance(_previousDistance - dragDelta.abs());
+      addPreviousDistance(delta);
+    } else if (delta > 0 && _nextDistance > 0) {
+      addNextDistance(-delta);
+    } else if (delta < 0 && _previousDistance > 0) {
+      addPreviousDistance(delta);
     } else {
       if (!nearChapterStart) clearPrevious();
       if (!nearChapterEnd) clearNext();
     }
   }
 
-  void _updateNextDistance(double distance) {
-    final double clampedDistance = distance
-        .clamp(0, triggerDistance() * 1.6)
-        .toDouble();
-    final bool ready = clampedDistance >= triggerDistance();
-    if ((_nextDistance - clampedDistance).abs() < 0.5 && nextReady == ready) {
+  void _updateDistance(double distance, {required bool previous}) {
+    final double threshold = triggerDistance();
+    final double current = previous ? _previousDistance : _nextDistance;
+    final double clamped = distance.clamp(0, threshold * 1.6).toDouble();
+    if ((current - clamped).abs() < 0.5 &&
+        (current >= threshold) == (clamped >= threshold)) {
       return;
     }
-    _nextDistance = clampedDistance;
-    notifyPull();
-  }
-
-  void _updatePreviousDistance(double distance) {
-    final double clampedDistance = distance
-        .clamp(0, triggerDistance() * 1.6)
-        .toDouble();
-    final bool ready = clampedDistance >= triggerDistance();
-    if ((_previousDistance - clampedDistance).abs() < 0.5 &&
-        previousReady == ready) {
-      return;
+    if (previous) {
+      _previousDistance = clamped;
+    } else {
+      _nextDistance = clamped;
     }
-    _previousDistance = clampedDistance;
     notifyPull();
   }
 }

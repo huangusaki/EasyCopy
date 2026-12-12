@@ -60,15 +60,10 @@ Set<String> downloadedChapterKeysForDetail(
   required List<CachedComicLibraryEntry> cachedComics,
   required String Function(String href) chapterPathKey,
 }) {
-  final Uri currentDetailUri = Uri.parse(page.uri);
-  final String targetPath = currentDetailUri.path;
-  final CachedComicLibraryEntry? match = cachedComics
-      .cast<CachedComicLibraryEntry?>()
-      .firstWhere(
-        (CachedComicLibraryEntry? item) =>
-            item != null && Uri.tryParse(item.comicHref)?.path == targetPath,
-        orElse: () => null,
-      );
+  final uri = Uri.parse(page.uri);
+  final match = cachedComics
+      .where((item) => UriKeys.matchesCatalog(uri, item.comicHref))
+      .firstOrNull;
   if (match == null) {
     return const <String>{};
   }

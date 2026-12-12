@@ -12,7 +12,7 @@ class AppPreferencesStore {
         directoryProvider: directoryProvider ?? getApplicationSupportDirectory,
         relativePath: 'app_preferences.json',
         decode: (Object? json) =>
-            AppPreferences.fromJson(Map<String, Object?>.from(json as Map)),
+            AppPreferences.fromJson(json as Map<String, Object?>),
         encode: (AppPreferences preferences) => preferences.toJson(),
       );
 

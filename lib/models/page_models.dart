@@ -384,6 +384,15 @@ class ChapterData {
   final String label;
   final String href;
 
+  String get siteId {
+    final uri = Uri.tryParse(href);
+    if (uri == null || uri.scheme == 'local') return '';
+    return switch (uri.pathSegments) {
+      ['comic', _, 'chapter', final id, ...] => id,
+      _ => '',
+    };
+  }
+
   Map<String, Object?> toJson() {
     return <String, Object?>{'label': label, 'href': href};
   }
@@ -453,6 +462,7 @@ class ProfileLibraryItem {
     this.subtitle = '',
     this.secondaryText = '',
     this.updatedAt = '',
+    this.latestChapterId = '',
   });
 
   factory ProfileLibraryItem.fromJson(Map<String, Object?> json) {
@@ -463,6 +473,7 @@ class ProfileLibraryItem {
       subtitle: _stringValue(json['subtitle']),
       secondaryText: _stringValue(json['secondaryText']),
       updatedAt: _stringValue(json['updatedAt']),
+      latestChapterId: _stringValue(json['latestChapterId']),
     );
   }
 
@@ -472,6 +483,7 @@ class ProfileLibraryItem {
   final String subtitle;
   final String secondaryText;
   final String updatedAt;
+  final String latestChapterId;
 
   Map<String, Object?> toJson() {
     return <String, Object?>{
@@ -481,6 +493,7 @@ class ProfileLibraryItem {
       'subtitle': subtitle,
       'secondaryText': secondaryText,
       'updatedAt': updatedAt,
+      if (latestChapterId.isNotEmpty) 'latestChapterId': latestChapterId,
     };
   }
 }

@@ -158,67 +158,70 @@ class ComicDownloadService {
     final _ResolvedStorageRoot root = await _resolveStorageRootFromState(
       storageState,
     );
-    final String comicDirectoryPath = _sanitizePathSegment(page.comicTitle);
-    final String resolvedComicUri =
-        (comicUri ?? page.catalogHref).trim().isNotEmpty
-        ? (comicUri ?? page.catalogHref).trim()
+    final String comicUriCandidate = (comicUri ?? page.catalogHref).trim();
+    final String resolvedComicUri = comicUriCandidate.isNotEmpty
+        ? comicUriCandidate
         : _deriveComicUri(page.uri);
     final String chapterHrefCandidate = (chapterHref ?? '').trim();
     final String resolvedChapterHref = chapterHrefCandidate.isEmpty
         ? page.uri
         : chapterHrefCandidate;
-    final String resolvedChapterLabel = (chapterLabel ?? '').trim().isEmpty
+    final String label = (chapterLabel ?? '').trim();
+    final String resolvedChapterLabel = label.isEmpty
         ? _chapterFolderName(page)
-        : chapterLabel!.trim();
-    final String chapterDirectoryPath = _joinRelativePath(<String>[
-      comicDirectoryPath,
-      _sanitizePathSegment(resolvedChapterLabel),
-    ]);
-    final String manifestRelativePath = _joinRelativePath(<String>[
-      chapterDirectoryPath,
-      'manifest.json',
-    ]);
+        : label;
+    final String directory = chapterDirectoryPath(
+      page.comicTitle,
+      resolvedChapterLabel,
+    );
     final manifest = await _checkChapterDirectoryIdentity(
       root,
-      chapterDirectoryPath,
+      directory,
       chapterHref: resolvedChapterHref,
       sourceUri: page.uri,
     );
 
+    Future<void> updateIndex() => _upsertCachedChapterIndex(
+      storageState: storageState,
+      comicTitle: page.comicTitle,
+      comicHref: resolvedComicUri,
+      coverUrl: coverUrl ?? '',
+      detailSnapshot: detailSnapshot,
+      chapter: CachedChapterEntry(
+        chapterTitle: resolvedChapterLabel,
+        chapterHref: resolvedChapterHref,
+        sourceUri: page.uri,
+        directoryPath: directory,
+        downloadedAt: DateTime.now(),
+      ),
+    );
+
+    void checkControl() {
+      if (shouldCancel?.call() == true) {
+        throw const DownloadCancelledException();
+      }
+      if (shouldPause?.call() == true) throw const DownloadPausedException();
+    }
+
     final Map<String, Future<bool>> imageChecks = <String, Future<bool>>{};
     Future<bool> validateImage(String relativePath) async {
-      _throwIfCancelled(shouldCancel);
-      _throwIfPaused(shouldPause);
+      checkControl();
       final bool valid = await imageChecks.putIfAbsent(
         relativePath,
         () async => isCompleteImage(await root.readBytes(relativePath)),
       );
-      _throwIfCancelled(shouldCancel);
-      _throwIfPaused(shouldPause);
+      checkControl();
       return valid;
     }
 
     final bool isCompleted = await _isChapterCompleted(
       manifest: manifest,
-      chapterDirectoryPath: chapterDirectoryPath,
+      chapterDirectoryPath: directory,
       expectedImageCount: page.imageUrls.length,
       validateImage: validateImage,
     );
     if (isCompleted) {
-      await _upsertCachedChapterIndex(
-        storageState: storageState,
-        comicTitle: page.comicTitle,
-        comicHref: resolvedComicUri,
-        coverUrl: coverUrl ?? '',
-        detailSnapshot: detailSnapshot,
-        chapter: CachedChapterEntry(
-          chapterTitle: resolvedChapterLabel,
-          chapterHref: resolvedChapterHref,
-          sourceUri: page.uri,
-          directoryPath: chapterDirectoryPath,
-          downloadedAt: DateTime.now(),
-        ),
-      );
+      await updateIndex();
       if (onProgress != null) {
         await onProgress(
           ChapterDownloadProgress(
@@ -242,12 +245,12 @@ class ComicDownloadService {
 
     final Map<int, String> existingFiles = await _loadExistingImageFiles(
       root,
-      chapterDirectoryPath,
+      directory,
       imageCount: page.imageUrls.length,
       validateImage: validateImage,
     );
     final String downloadIdentityPath = _joinRelativePath(<String>[
-      chapterDirectoryPath,
+      directory,
       _downloadIdentityFileName,
     ]);
     await root.writeString(
@@ -267,17 +270,16 @@ class ComicDownloadService {
       },
       existingFiles: existingFiles,
       writeImage: (String fileName, Uint8List bytes) => root.writeBytes(
-        _joinRelativePath(<String>[chapterDirectoryPath, fileName]),
+        _joinRelativePath(<String>[directory, fileName]),
         bytes,
       ),
       onProgress: onProgress,
       shouldPause: shouldPause,
       shouldCancel: shouldCancel,
     );
-    _throwIfCancelled(shouldCancel);
-    _throwIfPaused(shouldPause);
+    checkControl();
     await root.writeString(
-      manifestRelativePath,
+      _joinRelativePath(<String>[directory, 'manifest.json']),
       const JsonEncoder.withIndent('  ').convert(<String, Object?>{
         'comicTitle': page.comicTitle,
         'comicUri': resolvedComicUri,
@@ -297,20 +299,7 @@ class ComicDownloadService {
       }),
     );
     await root.deletePath(downloadIdentityPath);
-    await _upsertCachedChapterIndex(
-      storageState: storageState,
-      comicTitle: page.comicTitle,
-      comicHref: resolvedComicUri,
-      coverUrl: coverUrl ?? '',
-      detailSnapshot: detailSnapshot,
-      chapter: CachedChapterEntry(
-        chapterTitle: resolvedChapterLabel,
-        chapterHref: resolvedChapterHref,
-        sourceUri: page.uri,
-        directoryPath: chapterDirectoryPath,
-        downloadedAt: DateTime.now(),
-      ),
-    );
+    await updateIndex();
   }
 
   Future<Map<String, Object?>?> _checkChapterDirectoryIdentity(

@@ -66,6 +66,7 @@ extension ComicCacheDetailsOps on ComicDownloadService {
       preferredHref: snapshot?.startReadingHref ?? '',
     );
     return DetailPageData(
+      isDownloadedCatalog: true,
       title: entry.comicTitle,
       uri: detailUri,
       coverUrl: entry.coverUrl,

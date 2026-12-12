@@ -28,25 +28,13 @@ ReaderCommentPageWindow initialCommentWindow({
     return ReaderCommentPageWindow.empty;
   }
   final int limit = math.min(total, pageSize);
-  return ReaderCommentPageWindow(
-    offset: math.max(0, total - limit),
-    limit: limit,
-  );
+  return ReaderCommentPageWindow(offset: total - limit, limit: limit);
 }
 
 ReaderCommentPageWindow nextCommentWindow({
   required int loadedStartOffset,
   int pageSize = readerCommentPageSize,
-}) {
-  if (loadedStartOffset <= 0 || pageSize <= 0) {
-    return ReaderCommentPageWindow.empty;
-  }
-  final int nextStartOffset = math.max(0, loadedStartOffset - pageSize);
-  return ReaderCommentPageWindow(
-    offset: nextStartOffset,
-    limit: loadedStartOffset - nextStartOffset,
-  );
-}
+}) => initialCommentWindow(total: loadedStartOffset, pageSize: pageSize);
 
 List<ChapterComment> normalizeCommentPage(List<ChapterComment> comments) {
   return List<ChapterComment>.unmodifiable(comments.reversed);

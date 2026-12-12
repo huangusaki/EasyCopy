@@ -16,7 +16,7 @@ extension _AppScreenBootstrapActions on _AppScreenState {
       return;
     }
 
-    _setStateIfMounted(() {});
+    _setStateIfMounted();
 
     final bool downloadPreferencesChanged = !previousDownloadPreferences
         .hasSameStorageLocation(nextDownloadPreferences);
@@ -89,30 +89,36 @@ extension _AppScreenBootstrapActions on _AppScreenState {
       _setSelectedPrimaryTabIndex(tabIndexForUri(homeUri), persist: false);
     });
     _searchActions.syncFromCurrentUri();
-    await _loadUri(homeUri, historyMode: NavigationIntent.resetToRoot);
+    if (_siteMonitorInForeground) _reachability.start();
+    final initialPage = _loadUri(
+      homeUri,
+      historyMode: NavigationIntent.resetToRoot,
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_runDeferredBootstrapTasks());
+    });
+    await initialPage;
     DebugTrace.log('bootstrap.home_ready', <String, Object?>{
       'bootId': _shell.bootId,
       'elapsedMs': stopwatch.elapsedMilliseconds,
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_runDeferredBootstrapTasks());
-    });
   }
 
   Future<void> _runDeferredBootstrapTasks() async {
+    if (!_reachability.isOffline) unawaited(_refreshHostsAfterBootstrap());
     try {
       await Future.wait(<Future<void>>[
-        _refreshHostsAfterBootstrap(),
         _refreshDownloadStorageState(),
         _downloadQueueManager.restoreQueue(),
       ]);
       await _downloadQueueManager.recoverStorageMigration();
-    } catch (_) {
+    } catch (error) {
       if (mounted) {
         _library.cachedComicsFailedNotifier.value = true;
         _library.cachedComicsLoadingNotifier.value = false;
       }
-      rethrow;
+      DebugTrace.log('bootstrap.storage_failed', {'error': error.toString()});
+      return;
     }
     if (!_downloadQueueManager.shouldBypassCachedReaderLookup) {
       await _refreshCachedComics(reason: CacheLibraryRefreshReason.bootstrap);
@@ -129,28 +135,22 @@ extension _AppScreenBootstrapActions on _AppScreenState {
 
   /// 后台预热「发现 / 排行」根页。
   Future<void> _prefetchPrimaryTabRoots() async {
+    bool canPrefetch() =>
+        mounted &&
+        !_reachability.isOffline &&
+        !_isReaderMode &&
+        _pendingPageLoad == null;
     await Future<void>.delayed(const Duration(seconds: 4));
     for (final int tabIndex in <int>[1, 2]) {
-      if (!mounted || _isReaderMode) {
-        return;
-      }
-      if (_standardPageLoadController.pendingLoad != null) {
-        return;
-      }
-      final Uri rootUri = AppConfig.rewriteToCurrentHost(
-        appDestinations[tabIndex].uri,
-      );
+      if (!canPrefetch()) return;
+      final rootUri = appDestinations[tabIndex].uri;
       final PageQueryKey key = _pageQueryKeyForUri(rootUri);
       try {
         final CachedPageHit? cached = await _pageRepository.readCached(key);
         if (cached != null && !cached.envelope.isSoftExpired(DateTime.now())) {
           continue;
         }
-        if (!mounted ||
-            _isReaderMode ||
-            _standardPageLoadController.pendingLoad != null) {
-          return;
-        }
+        if (!canPrefetch()) return;
         DebugTrace.log('prefetch.tab_root', <String, Object?>{
           'bootId': _shell.bootId,
           'uri': rootUri.toString(),

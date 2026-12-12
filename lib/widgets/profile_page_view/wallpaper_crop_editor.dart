@@ -24,8 +24,8 @@ class _WallpaperCropEditorPageState extends State<WallpaperCropEditorPage> {
 
   ui.Image? _image;
   bool _failed = false;
-  ImageStream? _stream;
-  ImageStreamListener? _streamListener;
+  late final ImageStream _stream;
+  late final ImageStreamListener _streamListener;
 
   late double _left;
   late double _top;
@@ -39,32 +39,25 @@ class _WallpaperCropEditorPageState extends State<WallpaperCropEditorPage> {
   @override
   void initState() {
     super.initState();
-    _left = widget.initialCrop.left.clamp(0.0, 1.0);
-    _top = widget.initialCrop.top.clamp(0.0, 1.0);
     _width = widget.initialCrop.width.clamp(_minExtent, 1.0);
     _height = widget.initialCrop.height.clamp(_minExtent, 1.0);
-    _left = _left.clamp(0.0, 1.0 - _width);
-    _top = _top.clamp(0.0, 1.0 - _height);
+    _left = widget.initialCrop.left.clamp(0.0, 1.0 - _width);
+    _top = widget.initialCrop.top.clamp(0.0, 1.0 - _height);
     _resolveImage();
   }
 
   @override
   void dispose() {
-    final ImageStreamListener? listener = _streamListener;
-    if (listener != null) {
-      _stream?.removeListener(listener);
-    }
-    _stream = null;
-    _streamListener = null;
+    _stream.removeListener(_streamListener);
     _image?.dispose();
     super.dispose();
   }
 
   void _resolveImage() {
-    final ImageStream stream = wallpaperImageProvider(
+    _stream = wallpaperImageProvider(
       widget.imagePath,
     ).resolve(ImageConfiguration.empty);
-    final ImageStreamListener listener = ImageStreamListener(
+    _streamListener = ImageStreamListener(
       (ImageInfo info, bool _) {
         if (!mounted) {
           info.dispose();
@@ -82,9 +75,7 @@ class _WallpaperCropEditorPageState extends State<WallpaperCropEditorPage> {
         setState(() => _failed = true);
       },
     );
-    _stream = stream;
-    _streamListener = listener;
-    stream.addListener(listener);
+    _stream.addListener(_streamListener);
   }
 
   Rect _computeDisplayRect(Size stage, ui.Image image) {
@@ -169,38 +160,23 @@ class _WallpaperCropEditorPageState extends State<WallpaperCropEditorPage> {
         .clamp(0.0, 1.0);
     final double ny = ((position.dy - _displayRect.top) / _displayRect.height)
         .clamp(0.0, 1.0);
-    final double right = _left + _width;
-    final double bottom = _top + _height;
+    final bool dragLeft =
+        _dragMode == _CropDragMode.topLeft ||
+        _dragMode == _CropDragMode.bottomLeft;
+    final bool dragTop =
+        _dragMode == _CropDragMode.topLeft ||
+        _dragMode == _CropDragMode.topRight;
     setState(() {
-      switch (_dragMode) {
-        case _CropDragMode.topLeft:
-          _left = nx.clamp(0.0, right - _minExtent);
-          _top = ny.clamp(0.0, bottom - _minExtent);
-          _width = right - _left;
-          _height = bottom - _top;
-          break;
-        case _CropDragMode.topRight:
-          final double newRight = nx.clamp(_left + _minExtent, 1.0);
-          _top = ny.clamp(0.0, bottom - _minExtent);
-          _width = newRight - _left;
-          _height = bottom - _top;
-          break;
-        case _CropDragMode.bottomLeft:
-          _left = nx.clamp(0.0, right - _minExtent);
-          final double newBottom = ny.clamp(_top + _minExtent, 1.0);
-          _width = right - _left;
-          _height = newBottom - _top;
-          break;
-        case _CropDragMode.bottomRight:
-          final double newRight = nx.clamp(_left + _minExtent, 1.0);
-          final double newBottom = ny.clamp(_top + _minExtent, 1.0);
-          _width = newRight - _left;
-          _height = newBottom - _top;
-          break;
-        case _CropDragMode.move:
-        case _CropDragMode.none:
-          break;
-      }
+      final double right = dragLeft
+          ? _left + _width
+          : nx.clamp(_left + _minExtent, 1.0);
+      final double bottom = dragTop
+          ? _top + _height
+          : ny.clamp(_top + _minExtent, 1.0);
+      if (dragLeft) _left = nx.clamp(0.0, right - _minExtent);
+      if (dragTop) _top = ny.clamp(0.0, bottom - _minExtent);
+      _width = right - _left;
+      _height = bottom - _top;
     });
   }
 
@@ -264,11 +240,10 @@ class _WallpaperCropEditorPageState extends State<WallpaperCropEditorPage> {
                     child: LayoutBuilder(
                       builder:
                           (BuildContext context, BoxConstraints constraints) {
-                            final Size stage = Size(
-                              constraints.maxWidth,
-                              constraints.maxHeight,
+                            _displayRect = _computeDisplayRect(
+                              constraints.biggest,
+                              image,
                             );
-                            _displayRect = _computeDisplayRect(stage, image);
                             return GestureDetector(
                               behavior: HitTestBehavior.opaque,
                               onPanStart: _onPanStart,

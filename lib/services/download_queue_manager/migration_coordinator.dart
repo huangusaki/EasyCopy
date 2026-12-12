@@ -57,17 +57,11 @@ class DownloadMigrationCoordinator {
   bool _disposed = false;
   bool _starting = false;
   Future<void>? _activeMigrationTask;
-  PendingDownloadStorageMigration? _pendingMigration;
   Timer? _migrationFlushTimer;
   StorageMigrationProgress? _pendingMigrationProgress;
-  StorageMigrationProgress? _lastMigrationProgress;
-  DateTime? _lastMigrationAt;
+  ({StorageMigrationProgress progress, DateTime at})? _lastPublished;
 
-  bool get isActive =>
-      _starting ||
-      _activeMigrationTask != null ||
-      _pendingMigration != null ||
-      migrationProgressNotifier.value != null;
+  bool get isActive => _starting || _activeMigrationTask != null;
 
   void _checkActive() {
     if (_disposed) throw const _MigrationStoppedException();
@@ -88,12 +82,9 @@ class DownloadMigrationCoordinator {
   Future<void> recover() async {
     await _preferencesController.ensureInitialized();
     await _migrationStore.ensureInitialized();
-    if (_disposed || _activeMigrationTask != null) {
-      return;
-    }
     final PendingDownloadStorageMigration? pendingMigration =
         await _migrationStore.read();
-    if (_disposed || pendingMigration == null) {
+    if (_disposed || isActive || pendingMigration == null) {
       return;
     }
     final DownloadPreferences currentPreferences =
@@ -101,7 +92,6 @@ class DownloadMigrationCoordinator {
     if (!currentPreferences.hasSameStorageLocation(pendingMigration.from) &&
         !currentPreferences.hasSameStorageLocation(pendingMigration.to)) {
       await _migrationStore.clear();
-      _pendingMigration = null;
       return;
     }
     if (pendingMigration.phase != DownloadStorageMigrationStep.copying &&
@@ -110,17 +100,18 @@ class DownloadMigrationCoordinator {
       _notify('已保留上次迁移的两处文件，请重新选择缓存目录。');
       return;
     }
-    _pendingMigration = pendingMigration;
-    final DownloadStorageState currentState = await _storage
-        .resolveStorageState(
-          preferences: currentPreferences,
-          verifyWritable: false,
-        );
-    if (!_disposed) {
+    _starting = true;
+    try {
+      final currentState = await _storage.resolveStorageState(
+        preferences: currentPreferences,
+        verifyWritable: false,
+      );
+      if (_disposed) return;
       storageStateNotifier.value = currentState;
+      _startMigrationTask(pendingMigration, isRecovery: true);
+    } finally {
+      _starting = false;
     }
-    _checkActive();
-    _startMigrationTask(pendingMigration, isRecovery: true);
   }
 
   Future<bool> applyPreferences(
@@ -147,11 +138,7 @@ class DownloadMigrationCoordinator {
         preferences: nextPreferences,
         verifyWritable: true,
       );
-      if (!toState.isReady) {
-        throw FileSystemException(
-          toState.errorMessage.isEmpty ? '目标缓存目录不可用。' : toState.errorMessage,
-        );
-      }
+      _requireReady(toState);
       if (fromState.storageIdentity.isNotEmpty &&
           fromState.storageIdentity == toState.storageIdentity) {
         return false;
@@ -173,17 +160,15 @@ class DownloadMigrationCoordinator {
           );
       _checkActive();
       await _migrationStore.write(pendingMigration);
-      _pendingMigration = pendingMigration;
       _checkActive();
       storageStateNotifier.value = fromState;
-      _setMigrationProgressVisible(
+      _publishMigrationProgress(
         StorageMigrationProgress(
           phase: DownloadStorageMigrationPhase.preparing,
           fromPath: fromState.displayPath,
           toPath: toState.displayPath,
           message: '正在后台迁移缓存目录…',
         ),
-        immediate: true,
       );
       _startMigrationTask(pendingMigration, isRecovery: false);
       return true;
@@ -196,26 +181,20 @@ class DownloadMigrationCoordinator {
     PendingDownloadStorageMigration pendingMigration, {
     required bool isRecovery,
   }) {
-    if (_disposed || _activeMigrationTask != null) {
-      return;
-    }
-    _pendingMigration = pendingMigration;
-    late final Future<void> task;
-    task = _runMigrationFlow(pendingMigration, isRecovery: isRecovery)
-        .whenComplete(() {
-          if (identical(_activeMigrationTask, task)) {
-            _activeMigrationTask = null;
-          }
+    _activeMigrationTask =
+        _runMigrationFlow(
+          pendingMigration,
+          isRecovery: isRecovery,
+        ).whenComplete(() {
+          _activeMigrationTask = null;
           if (!_disposed) {
             _queue.continueDownloads();
           }
         });
-    _activeMigrationTask = task;
   }
 
   /// 偏好尚未提交时丢弃失败状态，保留两处文件并允许重新选择目录。
   Future<void> _discardFailedMigration() async {
-    _pendingMigration = null;
     try {
       await _migrationStore.clear();
     } catch (_) {
@@ -272,11 +251,9 @@ class DownloadMigrationCoordinator {
     } on _MigrationStoppedException {
       // Keep the persisted phase so a new coordinator can recover it.
     } catch (error) {
-      final DownloadStorageMigrationStep failedPhase =
-          _pendingMigration?.phase ?? pendingMigration.phase;
       DebugTrace.log('storage_migration.flow_failed', <String, Object?>{
         'migrationId': pendingMigration.storageKey,
-        'phase': failedPhase.name,
+        'phase': currentMigration.phase.name,
         'elapsedMs': stopwatch.elapsedMilliseconds,
         'error': error.toString(),
       });
@@ -284,14 +261,10 @@ class DownloadMigrationCoordinator {
           .hasSameStorageLocation(pendingMigration.to);
       if (!committed) {
         await _discardFailedMigration();
-      } else {
-        // Keep the journal for restart, but allow switching away from an
-        // unavailable target without trapping the directory picker.
-        _pendingMigration = null;
       }
       if (!_disposed) {
         storageBusyNotifier.value = false;
-        _clearMigrationProgress();
+        _publishMigrationProgress(null);
       }
       _notify(
         committed
@@ -310,7 +283,6 @@ class DownloadMigrationCoordinator {
       }
       if (completed) {
         await _migrationStore.clear();
-        _pendingMigration = null;
       }
     }
   }
@@ -333,7 +305,7 @@ class DownloadMigrationCoordinator {
           copiedPaths: copiedPaths,
         );
     _checkActive();
-    await _persistMigration(nextMigration);
+    await _migrationStore.write(nextMigration);
     DebugTrace.log('storage_migration.copy_phase_complete', <String, Object?>{
       'migrationId': pendingMigration.storageKey,
       'nextPhase': nextMigration.phase.name,
@@ -403,7 +375,7 @@ class DownloadMigrationCoordinator {
     _checkActive();
     final PendingDownloadStorageMigration nextMigration = pendingMigration
         .copyWith(phase: DownloadStorageMigrationStep.cleaning);
-    await _persistMigration(nextMigration);
+    await _migrationStore.write(nextMigration);
     if (!_disposed) storageStateNotifier.value = toState;
     return nextMigration;
   }
@@ -424,10 +396,8 @@ class DownloadMigrationCoordinator {
     );
     _checkActive();
 
-    if (!_disposed) {
-      _clearMigrationProgress();
-      storageBusyNotifier.value = false;
-    }
+    _publishMigrationProgress(null);
+    storageBusyNotifier.value = false;
     if (cleanupWarning.isNotEmpty) {
       _notify(cleanupWarning);
     }
@@ -440,101 +410,40 @@ class DownloadMigrationCoordinator {
     );
   }
 
-  Future<void> _persistMigration(
-    PendingDownloadStorageMigration migration,
-  ) async {
-    await _migrationStore.write(migration);
-    _pendingMigration = migration;
-  }
-
   Future<void> _setMigrationProgress(StorageMigrationProgress progress) async {
-    if (_disposed) {
+    if (_disposed) return;
+    final last = _lastPublished;
+    if (last == null ||
+        last.progress.phase != progress.phase ||
+        last.progress.totalItems != progress.totalItems ||
+        progress.completedItems <= 3 ||
+        (progress.totalItems > 0 &&
+            progress.completedItems >= progress.totalItems)) {
+      _publishMigrationProgress(progress);
       return;
     }
-    _setMigrationProgressVisible(progress);
-  }
-
-  void _setMigrationProgressVisible(
-    StorageMigrationProgress progress, {
-    bool immediate = false,
-  }) {
-    if (_disposed) {
-      return;
-    }
-    if (immediate || _shouldShowMigrationNow(progress)) {
+    final Duration delay =
+        _migrationProgressUiInterval - DateTime.now().difference(last.at);
+    if (delay <= Duration.zero) {
       _publishMigrationProgress(progress);
       return;
     }
     _pendingMigrationProgress = progress;
-    _scheduleMigrationProgressFlush();
-  }
-
-  bool _shouldShowMigrationNow(StorageMigrationProgress progress) {
-    final StorageMigrationProgress? lastProgress = _lastMigrationProgress;
-    if (lastProgress == null) {
-      return true;
-    }
-    if (lastProgress.phase != progress.phase ||
-        lastProgress.totalItems != progress.totalItems ||
-        progress.completedItems <= 3 ||
-        (progress.totalItems > 0 &&
-            progress.completedItems >= progress.totalItems)) {
-      return true;
-    }
-    final DateTime? lastUpdatedAt = _lastMigrationAt;
-    if (lastUpdatedAt == null) {
-      return true;
-    }
-    return DateTime.now().difference(lastUpdatedAt) >=
-        _migrationProgressUiInterval;
-  }
-
-  void _scheduleMigrationProgressFlush() {
-    if (_disposed || _migrationFlushTimer != null) {
-      return;
-    }
-    final DateTime? lastUpdatedAt = _lastMigrationAt;
-    final Duration delay = lastUpdatedAt == null
-        ? Duration.zero
-        : _migrationProgressUiInterval -
-              DateTime.now().difference(lastUpdatedAt);
-    _migrationFlushTimer = Timer(
-      delay.isNegative ? Duration.zero : delay,
-      _flushMigrationProgress,
+    _migrationFlushTimer ??= Timer(
+      delay,
+      () => _publishMigrationProgress(_pendingMigrationProgress),
     );
   }
 
-  void _flushMigrationProgress() {
-    _migrationFlushTimer?.cancel();
-    _migrationFlushTimer = null;
-    if (_disposed) {
-      _pendingMigrationProgress = null;
-      return;
-    }
-    final StorageMigrationProgress? queuedProgress = _pendingMigrationProgress;
-    if (queuedProgress == null) {
-      return;
-    }
-    _pendingMigrationProgress = null;
-    _publishMigrationProgress(queuedProgress);
-  }
-
-  void _publishMigrationProgress(StorageMigrationProgress progress) {
+  void _publishMigrationProgress(StorageMigrationProgress? progress) {
+    if (_disposed) return;
     _migrationFlushTimer?.cancel();
     _migrationFlushTimer = null;
     _pendingMigrationProgress = null;
-    _lastMigrationProgress = progress;
-    _lastMigrationAt = DateTime.now();
+    _lastPublished = progress == null
+        ? null
+        : (progress: progress, at: DateTime.now());
     migrationProgressNotifier.value = progress;
-  }
-
-  void _clearMigrationProgress() {
-    _migrationFlushTimer?.cancel();
-    _migrationFlushTimer = null;
-    _pendingMigrationProgress = null;
-    _lastMigrationProgress = null;
-    _lastMigrationAt = null;
-    migrationProgressNotifier.value = null;
   }
 }
 

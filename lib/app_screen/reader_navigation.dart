@@ -5,15 +5,6 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     if (_page is DetailPageData) _setStateIfMounted();
   }
 
-  bool _shouldBypassUnknownCache(Uri uri, SitePage page) {
-    if (page is! UnknownPageData) {
-      return false;
-    }
-    return SitePageRoute.forUri(uri) != SitePageRoute.standard ||
-        uri.path.startsWith('/person') ||
-        isLoginUri(uri);
-  }
-
   CachedChapterNavigationContext _resolvedCachedChapterContext(
     Uri targetUri, {
     required CachedChapterNavigationContext context,
@@ -119,6 +110,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     Uri uri, {
     required String authScope,
   }) async {
+    if (_reachability.isOffline) return null;
     final SitePage page = await _pageRepository.loadFresh(
       uri,
       authScope: authScope,
@@ -139,10 +131,12 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     );
     final SitePage? cachedPage = cached?.page;
     if (cachedPage is DetailPageData &&
-        !cached!.envelope.isSoftExpired(DateTime.now()) &&
+        (_reachability.isOffline ||
+            !cached!.envelope.isSoftExpired(DateTime.now())) &&
         cachedPage.adjacentTo(chapterHref) != null) {
-      return (page: cachedPage, validatedAt: cached.envelope.validatedAt);
+      return (page: cachedPage, validatedAt: cached!.envelope.validatedAt);
     }
+    if (_reachability.isOffline) return null;
     final SitePage page = await _pageRepository.loadFresh(
       uri,
       authScope: authScope,
@@ -185,7 +179,10 @@ extension _AppScreenReaderNavigation on _AppScreenState {
           chapterHref: page.uri,
         ),
       );
-      if (!_sessionController.accepts(sessionGeneration)) return;
+      if (!_sessionController.accepts(sessionGeneration) ||
+          !_canCommitRequest(requestContext)) {
+        return;
+      }
       if (!_didReaderNavigationChange(page, repairedPage)) {
         DebugTrace.log('reader.navigation_repair_noop', <String, Object?>{
           'bootId': _shell.bootId,
@@ -203,14 +200,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
         'nextHref': repairedPage.nextHref,
         'catalogHref': repairedPage.catalogHref,
       });
-      if (!_canCommitRequest(requestContext)) {
-        return;
-      }
-      _applyLoadedPage(
-        repairedPage,
-        requestContext: requestContext,
-        switchToTab: false,
-      );
+      _applyLoadedPage(repairedPage, requestContext: requestContext);
     } catch (error) {
       DebugTrace.log('reader.navigation_repair_failed', <String, Object?>{
         'bootId': _shell.bootId,
@@ -225,17 +215,14 @@ extension _AppScreenReaderNavigation on _AppScreenState {
   Future<bool> _tryOpenCachedChapterReader(
     Uri targetUri, {
     required NavigationRequestContext requestContext,
-    CachedChapterNavigationContext context =
-        const CachedChapterNavigationContext(),
+    required CachedChapterNavigationContext context,
   }) async {
-    final CachedChapterNavigationContext resolvedContext =
-        _resolvedCachedChapterContext(targetUri, context: context);
     final ReaderPageData? cachedPage = await _services.downloadService
         .loadCachedReaderPage(
           targetUri.toString(),
-          prevHref: resolvedContext.prevHref,
-          nextHref: resolvedContext.nextHref,
-          catalogHref: resolvedContext.catalogHref,
+          prevHref: context.prevHref,
+          nextHref: context.nextHref,
+          catalogHref: context.catalogHref,
         );
     if (cachedPage == null) {
       return false;
@@ -243,14 +230,13 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     final bool applied = _applyLoadedPage(
       cachedPage,
       requestContext: requestContext,
-      switchToTab: true,
     );
-    if (applied && cachedPage.hasMissingChapterNavigation) {
+    if (applied) {
       unawaited(
         _repairCachedReaderNavigation(
           cachedPage,
           targetUri: targetUri,
-          context: resolvedContext,
+          context: context,
           requestContext: requestContext,
           persistToPageCache: false,
         ),
@@ -280,9 +266,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
       return;
     }
     if (_isReaderMode) {
-      await _runReaderExitTransition(() async {
-        await _handleReaderBack();
-      });
+      await _runReaderExitTransition(_handleReaderBack);
       return;
     }
     await _handleReaderBack();
@@ -340,7 +324,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
   }
 
   Future<void> _runReaderExitTransition(Future<void> Function() action) async {
-    if (!_isReaderMode || _shell.isReaderExitTransitionActive || !mounted) {
+    if (_shell.isReaderExitTransitionActive) {
       await action();
       return;
     }
@@ -356,9 +340,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
       await action();
       await fadeFuture;
     } finally {
-      if (!mounted) {
-        _shell.isReaderExitTransitionActive = false;
-      } else if (_page is ReaderPageData) {
+      if (_isReaderMode) {
         _setStateIfMounted(() {
           _shell.isReaderExitTransitionActive = false;
         });
@@ -401,8 +383,8 @@ extension _AppScreenReaderNavigation on _AppScreenState {
   }
 
   String _resolveHistoryCoverForCatalog(String catalogHref) {
-    final String catalogPath = Uri.tryParse(catalogHref)?.path ?? '';
-    if (catalogPath.isEmpty) {
+    final catalog = Uri.tryParse(catalogHref);
+    if (catalog == null || catalog.path.isEmpty) {
       return '';
     }
     for (final PrimaryTabRouteEntry entry in _tabSessionStore.stackForTab(
@@ -410,17 +392,13 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     )) {
       final SitePage? entryPage = entry.page;
       if (entryPage is DetailPageData &&
-          Uri.parse(entryPage.uri).path == catalogPath) {
+          UriKeys.matchesCatalog(catalog, entryPage.uri)) {
         return entryPage.coverUrl;
       }
     }
-    final CachedComicLibraryEntry? cachedEntry = _library.cachedComics
-        .cast<CachedComicLibraryEntry?>()
-        .firstWhere(
-          (CachedComicLibraryEntry? item) =>
-              item != null && Uri.tryParse(item.comicHref)?.path == catalogPath,
-          orElse: () => null,
-        );
+    final cachedEntry = _library.cachedComics
+        .where((item) => UriKeys.matchesCatalog(catalog, item.comicHref))
+        .firstOrNull;
     return cachedEntry?.coverUrl ?? '';
   }
 

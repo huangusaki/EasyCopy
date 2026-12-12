@@ -35,10 +35,6 @@ final String _pageExtractionScriptTemplate =
   window[stateKey] = state;
 
   const cleanText = (value) => (value || '').replace(/\s+/g, ' ').trim();
-  const mapText = (list) =>
-    list
-      .map((value) => cleanText(value))
-      .filter((value) => value.length > 0);
   const rules = """ +
     _encodedHtmlRules +
     r""";
@@ -54,19 +50,9 @@ final String _pageExtractionScriptTemplate =
       return '';
     }
   };
-  const attr = (node, name) => {
-    if (!node) {
-      return '';
-    }
-    return cleanText(node.getAttribute(name));
-  };
-  const text = (node) => cleanText(node ? node.textContent : '');
-  const queryText = (root, selector) => {
-    if (!root) {
-      return '';
-    }
-    return text(root.querySelector(selector));
-  };
+  const attr = (node, name) => cleanText(node?.getAttribute(name));
+  const text = (node) => cleanText(node?.textContent);
+  const queryText = (root, selector) => text(root?.querySelector(selector));
   const imageUrl = (node) => {
     if (!node) {
       return '';
@@ -80,6 +66,12 @@ final String _pageExtractionScriptTemplate =
     return absoluteUrl(source || attr(node, 'src'));
   };
   const linkUrl = (node) => absoluteUrl(attr(node, 'href'));
+  const collectLinks = (anchors, tags = false) =>
+    Array.from(anchors, (anchor) => ({
+      label: tags ? text(anchor).replace(/^#/, '') : text(anchor),
+      href: linkUrl(anchor),
+      active: false,
+    })).filter((item) => item.label && item.href);
   const uniqueBy = (items, keyFactory) => {
     const seen = new Set();
     return items.filter((item) => {
@@ -110,10 +102,7 @@ final String _pageExtractionScriptTemplate =
       const char = source[index];
       index += 1;
       if (char === quote) {
-        return {
-          value: result,
-          end: index,
-        };
+        return result;
       }
       if (char !== '\\') {
         result += char;
@@ -126,13 +115,6 @@ final String _pageExtractionScriptTemplate =
       const escape = source[index];
       index += 1;
       switch (escape) {
-        case '"':
-        case "'":
-        case '`':
-        case '\\':
-        case '/':
-          result += escape;
-          break;
         case 'b':
           result += '\b';
           break;
@@ -165,6 +147,11 @@ final String _pageExtractionScriptTemplate =
 
     return null;
   };
+  const matchedString = (source, pattern) => {
+    const match = pattern.exec(source);
+    if (!match) return '';
+    return cleanText(parseJavaScriptStringLiteral(source, match.index + match[0].length));
+  };
   const extractAssignedString = (source, variableName) => {
     const escapedName = escapeRegExp(variableName);
     const patterns = [
@@ -175,17 +162,8 @@ final String _pageExtractionScriptTemplate =
       new RegExp(`(?:^|[;\\s])window\\.${escapedName}\\s*=\\s*`, 'im'),
     ];
     for (const pattern of patterns) {
-      const match = pattern.exec(source);
-      if (!match) {
-        continue;
-      }
-      const parsed = parseJavaScriptStringLiteral(
-        source,
-        match.index + match[0].length,
-      );
-      if (parsed && cleanText(parsed.value)) {
-        return cleanText(parsed.value);
-      }
+      const value = matchedString(source, pattern);
+      if (value) return value;
     }
     return '';
   };
@@ -194,15 +172,7 @@ final String _pageExtractionScriptTemplate =
       `(?:^|[^\\w$.])${escapeRegExp(functionName)}\\s*\\(\\s*`,
       'im',
     );
-    const match = pattern.exec(source);
-    if (!match) {
-      return '';
-    }
-    const parsed = parseJavaScriptStringLiteral(
-      source,
-      match.index + match[0].length,
-    );
-    return parsed ? cleanText(parsed.value) : '';
+    return matchedString(source, pattern);
   };
   const buildComicCard = (anchor) => {
     const container =
@@ -225,15 +195,9 @@ final String _pageExtractionScriptTemplate =
       queryText(container, '.dailyRecommendation-span') ||
       queryText(container, '.oneLines');
     const secondaryText = queryText(container, '.update span');
-    const authorLinks = Array.from(
+    const authorLinks = collectLinks(
       container.querySelectorAll('a[href*="/author/"]'),
-    )
-      .map((author) => ({
-        label: text(author),
-        href: linkUrl(author),
-        active: false,
-      }))
-      .filter((author) => author.label && author.href);
+    );
 
     return {
       title,
@@ -247,7 +211,7 @@ final String _pageExtractionScriptTemplate =
   const collectComicCards = (root, selector) =>
     uniqueBy(
       Array.from(root.querySelectorAll(selector))
-        .map((node) => buildComicCard(node))
+        .map(buildComicCard)
         .filter((item) => item.title && item.href),
       (item) => item.href,
     );
@@ -370,17 +334,10 @@ final String _pageExtractionScriptTemplate =
     const isLikelyChapterGroupLabel = (label) => {
       const normalized = cleanText(label).replace(/\s+/g, '');
       return (
-        !!normalized &&
-        (normalized === '全部' ||
-          normalized.includes('全部') ||
-          normalized.includes('番外') ||
-          normalized.includes('單話') ||
-          normalized.includes('单话') ||
-          normalized === '話' ||
-          normalized.endsWith('話') ||
-          normalized.includes('卷') ||
-          normalized.includes('單行本') ||
-          normalized.includes('单行本'))
+        normalized.endsWith('話') ||
+        ['全部', '番外', '單話', '单话', '卷', '單行本', '单行本'].some(
+          (keyword) => normalized.includes(keyword),
+        )
       );
     };
     const normalizeTarget = (value) => {
@@ -398,7 +355,7 @@ final String _pageExtractionScriptTemplate =
       ) {
         return '';
       }
-      return `#${normalized.replace(/^#/, '')}`;
+      return `#${normalized}`;
     };
     const controlTargets = (node) =>
       uniqueStrings([
@@ -406,7 +363,7 @@ final String _pageExtractionScriptTemplate =
         normalizeTarget(attr(node, 'data-target')),
         normalizeTarget(attr(node, 'data-bs-target')),
         normalizeTarget(attr(node, 'aria-controls')),
-      ]).filter((target) => target.startsWith('#'));
+      ]);
     const controls = uniqueBy(
       Array.from(
         document.querySelectorAll(
@@ -416,7 +373,6 @@ final String _pageExtractionScriptTemplate =
         .map((control, index) => ({
           label: text(control) || `列表 ${index + 1}`,
           targets: controlTargets(control),
-          index,
         }))
         .filter(
           (control) =>
@@ -442,20 +398,14 @@ final String _pageExtractionScriptTemplate =
     let sequentialPaneIndex = 0;
 
     controls.forEach((control) => {
-      let pane = panes.find((candidate) =>
-        control.targets.some(
-          (target) =>
-            target &&
-            (candidate.target === target || candidate.labelledBy === target),
-        ),
-      );
-      if (!pane && control.targets.length === 0) {
-        pane = panes.find(
-          (candidate) =>
-            candidate.index >= sequentialPaneIndex &&
-            !consumedPaneIndices.has(candidate.index),
-        );
-      }
+      const pane = panes.find((candidate) => {
+        if (!control.targets.length) {
+          return candidate.index >= sequentialPaneIndex &&
+            !consumedPaneIndices.has(candidate.index);
+        }
+        return control.targets.includes(candidate.target) ||
+          control.targets.includes(candidate.labelledBy);
+      });
       if (!pane && !isLikelyChapterGroupLabel(control.label)) {
         return;
       }
@@ -470,10 +420,7 @@ final String _pageExtractionScriptTemplate =
     });
 
     panes.forEach((pane) => {
-      if (consumedPaneIndices.has(pane.index)) {
-        return;
-      }
-      if (pane.chapters.length === 0) {
+      if (consumedPaneIndices.has(pane.index) || !pane.chapters.length) {
         return;
       }
       groups.push({
@@ -483,12 +430,8 @@ final String _pageExtractionScriptTemplate =
     });
 
     return uniqueBy(
-      groups.filter((group) => group.label || group.chapters.length > 0),
-      (group) => {
-        const firstChapterHref =
-          group.chapters.length > 0 ? group.chapters[0].href : '';
-        return `${cleanText(group.label)}::${firstChapterHref}`;
-      },
+      groups,
+      (group) => `${group.label}::${group.chapters[0]?.href || ''}`,
     );
   };
   const detectPageType = () => {
@@ -545,19 +488,10 @@ final String _pageExtractionScriptTemplate =
           return null;
         }
 
-        const container = header.parentElement;
-        if (!container) {
-          return null;
+        let row = header.nextElementSibling;
+        while (row && !row.classList.contains('row')) {
+          row = row.nextElementSibling;
         }
-
-        const siblings = Array.from(container.children);
-        const headerIndex = siblings.indexOf(header);
-        const row = siblings
-          .slice(headerIndex + 1)
-          .find(
-            (element) =>
-              element.classList && element.classList.contains('row'),
-          );
         if (!row) {
           return null;
         }
@@ -595,15 +529,14 @@ final String _pageExtractionScriptTemplate =
       filters: collectFilterGroups(),
       items,
       pager: {
-        currentLabel:
-          queryText(pager, '.page-all-item.active a') || '',
+        currentLabel: queryText(pager, '.page-all-item.active a'),
         totalLabel:
           totals?.length ? text(totals[totals.length - 1]) : '',
         prevHref: linkUrl(
-          pager ? pager.querySelector('.prev a') || pager.querySelector('.prev-all a') : null,
+          pager?.querySelector('.prev a') || pager?.querySelector('.prev-all a'),
         ),
         nextHref: linkUrl(
-          pager ? pager.querySelector('.next a') || pager.querySelector('.next-all a') : null,
+          pager?.querySelector('.next a') || pager?.querySelector('.next-all a'),
         ),
       },
     };
@@ -669,13 +602,8 @@ final String _pageExtractionScriptTemplate =
     const rowByPrefix = (prefix) =>
       infoRows.find((row) => text(row.querySelector('span')).startsWith(prefix));
     const authorAnchors = Array.from((rowByPrefix('作者') || document).querySelectorAll('a'));
-    const authors = mapText(authorAnchors.map(text)).join(' / ');
-    const authorLinks = authorAnchors.map((anchor) => ({
-        label: text(anchor),
-        href: linkUrl(anchor),
-        active: false,
-      }))
-      .filter((item) => item.label && item.href);
+    const authors = authorAnchors.map(text).filter(Boolean).join(' / ');
+    const authorLinks = collectLinks(authorAnchors);
     const chapterGroups = parseDetailChapterGroups();
     const groupedChapters = uniqueBy(
       chapterGroups.flatMap((group) => group.chapters),
@@ -693,13 +621,7 @@ final String _pageExtractionScriptTemplate =
       updatedAt: infoValue('最後更新', rowByPrefix),
       status: infoValue('狀態', rowByPrefix),
       summary: queryText(document, '.intro'),
-      tags: Array.from(document.querySelectorAll('.comicParticulars-tag a'))
-        .map((anchor) => ({
-          label: text(anchor).replace(/^#/, ''),
-          href: linkUrl(anchor),
-          active: false,
-        }))
-        .filter((tag) => tag.label && tag.href),
+      tags: collectLinks(document.querySelectorAll('.comicParticulars-tag a'), true),
       comicId: collectId,
       isCollected:
         !!collectText &&
@@ -769,8 +691,7 @@ final String _pageExtractionScriptTemplate =
     if (type === 'reader') {
       const hasContentKey =
         typeof window.contentKey === 'string' && cleanText(window.contentKey);
-      const currentCount = document.querySelectorAll('.comicContent-list img').length;
-      return !hasContentKey && currentCount === 0 && state.attempts < 6;
+      return !hasContentKey && !document.querySelector('.comicContent-list img') && state.attempts < 6;
     }
 
     if (type === 'detail') {
@@ -785,17 +706,15 @@ final String _pageExtractionScriptTemplate =
     }
 
     if (type === 'discover') {
-      const hasDiscoverItems =
-        document.querySelectorAll(discoverComicSelector).length > 0;
-      return !hasDiscoverItems && state.attempts < 6;
+      return !document.querySelector(discoverComicSelector) && state.attempts < 6;
     }
 
     if (type === 'rank') {
-      return document.querySelectorAll('.ranking-all-box').length === 0 && state.attempts < 6;
+      return !document.querySelector('.ranking-all-box') && state.attempts < 6;
     }
 
     if (type === 'home') {
-      return document.querySelectorAll('.index-all-icon').length === 0 && state.attempts < 6;
+      return !document.querySelector('.index-all-icon') && state.attempts < 6;
     }
 
     return false;

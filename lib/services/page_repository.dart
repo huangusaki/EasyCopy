@@ -13,9 +13,8 @@ class PageQueryKey {
   const PageQueryKey({required this.routeKey, required this.authScope});
 
   factory PageQueryKey.forUri(Uri uri, {required String authScope}) {
-    final Uri normalizedUri = AppConfig.rewriteToCurrentHost(uri);
     return PageQueryKey(
-      routeKey: AppConfig.routeKeyForUri(normalizedUri),
+      routeKey: AppConfig.routeKeyForUri(uri),
       authScope: authScope,
     );
   }
@@ -83,6 +82,7 @@ class PageRepository {
   final Map<PageQueryKey, Future<SitePage?>> _inFlightRevalidations =
       <PageQueryKey, Future<SitePage?>>{};
   int _authenticatedGeneration = 0;
+  int _networkGeneration = 0;
 
   Future<CachedPageHit?> readCached(PageQueryKey key) async {
     final int generation = _generationFor(key.authScope);
@@ -90,18 +90,16 @@ class PageRepository {
     if (inMemory != null &&
         _isSupportedCache(inMemory.envelope) &&
         !inMemory.envelope.isHardExpired(DateTime.now())) {
-      _memoryCache[key] = inMemory.copyWith(fromMemory: true);
-      return _memoryCache[key]!;
+      return _memoryCache[key] = inMemory.copyWith(fromMemory: true);
     }
 
     final CachedPageEnvelope? envelope = await _cacheStore.read(
       key.routeKey,
       authScope: key.authScope,
     );
-    if (envelope == null || generation != _generationFor(key.authScope)) {
-      return null;
-    }
-    if (!_isSupportedCache(envelope)) {
+    if (envelope == null ||
+        generation != _generationFor(key.authScope) ||
+        !_isSupportedCache(envelope)) {
       return null;
     }
 
@@ -118,32 +116,22 @@ class PageRepository {
     Uri uri, {
     required String authScope,
     NavigationRequestContext? requestContext,
-  }) async {
+  }) {
     final Uri targetUri = AppConfig.rewriteToCurrentHost(uri);
     final PageQueryKey requestedKey = PageQueryKey.forUri(
       targetUri,
       authScope: authScope,
     );
-    final Future<SitePage>? existing = _inFlightLoads[requestedKey];
-    if (existing != null) {
-      return existing;
-    }
-
-    final Future<SitePage> future = _loadFreshInternal(
-      targetUri,
-      requestedKey: requestedKey,
-      generation: _generationFor(authScope),
-      requestContext: requestContext,
+    return _shareRequest(
+      _inFlightLoads,
+      requestedKey,
+      () => _loadFreshInternal(
+        targetUri,
+        requestedKey: requestedKey,
+        generation: _generationFor(authScope),
+        requestContext: requestContext,
+      ),
     );
-    _inFlightLoads[requestedKey] = future;
-
-    try {
-      return await future;
-    } finally {
-      _inFlightLoads.removeWhere(
-        (key, pending) => key == requestedKey && identical(pending, future),
-      );
-    }
   }
 
   Future<SitePage?> revalidate(
@@ -151,28 +139,33 @@ class PageRepository {
     required PageQueryKey key,
     required CachedPageEnvelope envelope,
     NavigationRequestContext? requestContext,
-  }) async {
-    final Future<SitePage?>? existing = _inFlightRevalidations[key];
-    if (existing != null) {
-      return existing;
-    }
-
-    final Future<SitePage?> future = _revalidateInternal(
-      AppConfig.rewriteToCurrentHost(uri),
-      key: key,
-      envelope: envelope,
-      generation: _generationFor(key.authScope),
-      requestContext: requestContext,
+  }) {
+    return _shareRequest(
+      _inFlightRevalidations,
+      key,
+      () => _revalidateInternal(
+        uri,
+        key: key,
+        envelope: envelope,
+        generation: _generationFor(key.authScope),
+        requestContext: requestContext,
+      ),
     );
-    _inFlightRevalidations[key] = future;
+  }
 
+  Future<Result> _shareRequest<Result>(
+    Map<PageQueryKey, Future<Result>> pending,
+    PageQueryKey key,
+    Future<Result> Function() load,
+  ) async {
+    final existing = pending[key];
+    if (existing != null) return existing;
+    final future = load();
+    pending[key] = future;
     try {
       return await future;
     } finally {
-      _inFlightRevalidations.removeWhere(
-        (pendingKey, pending) =>
-            pendingKey == key && identical(pending, future),
-      );
+      if (identical(pending[key], future)) unawaited(pending.remove(key));
     }
   }
 
@@ -182,26 +175,18 @@ class PageRepository {
     await _cacheStore.removeAuthenticatedEntries();
   }
 
-  Future<void> writeCachedPage(
-    SitePage page, {
-    required String authScope,
-  }) async {
-    final int generation = _generationFor(authScope);
-    final Uri pageUri = AppConfig.rewriteToCurrentHost(Uri.parse(page.uri));
-    final PageQueryKey key = PageQueryKey.forUri(pageUri, authScope: authScope);
-    final CachedPageEnvelope envelope = PageCacheStore.buildEnvelope(
-      routeKey: key.routeKey,
-      page: page,
-      authScope: authScope,
-    );
-    await _cacheStore.writeEnvelope(envelope);
-    if (generation == _generationFor(authScope)) {
-      _putMemory(CachedPageHit(key: key, page: page, envelope: envelope));
-    }
+  void discardPendingLoads() {
+    _networkGeneration++;
+    _inFlightLoads.clear();
+    _inFlightRevalidations.clear();
   }
 
+  Future<void> writeCachedPage(SitePage page, {required String authScope}) =>
+      _storePage(page, authScope, _generationFor(authScope));
+
   int _generationFor(String authScope) =>
-      authScope == 'guest' ? 0 : _authenticatedGeneration;
+      _networkGeneration +
+      (authScope == 'guest' ? 0 : _authenticatedGeneration);
 
   void _invalidateWhere(bool Function(PageQueryKey key) matches) {
     _memoryCache.removeWhere((key, _) => matches(key));
@@ -224,9 +209,24 @@ class PageRepository {
       return page;
     }
 
-    final PageQueryKey finalKey = PageQueryKey.forUri(
+    await _storePage(
+      page,
+      requestedKey.authScope,
+      generation,
+      requestedKey: requestedKey,
+    );
+    return page;
+  }
+
+  Future<void> _storePage(
+    SitePage page,
+    String authScope,
+    int generation, {
+    PageQueryKey? requestedKey,
+  }) async {
+    final finalKey = PageQueryKey.forUri(
       Uri.parse(page.uri),
-      authScope: _authScopeForPage(page, requestedKey.authScope),
+      authScope: _authScopeForPage(page, authScope),
     );
     final CachedPageEnvelope envelope = PageCacheStore.buildEnvelope(
       routeKey: finalKey.routeKey,
@@ -234,8 +234,8 @@ class PageRepository {
       authScope: finalKey.authScope,
     );
     await _cacheStore.writeEnvelope(envelope);
-    if (generation != _generationFor(requestedKey.authScope)) {
-      return page;
+    if (generation != _generationFor(authScope)) {
+      return;
     }
 
     final CachedPageHit hit = CachedPageHit(
@@ -244,10 +244,9 @@ class PageRepository {
       envelope: envelope,
     );
     _putMemory(hit);
-    if (finalKey != requestedKey) {
+    if (requestedKey != null && finalKey != requestedKey) {
       _memoryCache.remove(requestedKey);
     }
-    return page;
   }
 
   Future<SitePage?> _revalidateInternal(

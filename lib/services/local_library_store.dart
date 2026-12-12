@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,7 @@ import 'package:sqflite/sqflite.dart' as sqflite;
 
 typedef LocalLibraryDirectoryProvider = Future<Directory> Function();
 typedef LocalLibraryNowProvider = DateTime Function();
+typedef ViewedCatalog = ({Set<String> chapterIds, String guestChapterId});
 
 class LocalLibraryStore {
   LocalLibraryStore({
@@ -30,6 +32,17 @@ class LocalLibraryStore {
   static const String _collectionsTable = 'collections';
   static const String _historyTable = 'browse_history';
   static const String _blockedTable = 'blocked_content';
+  static const String _viewedCatalogsTable = 'viewed_catalogs';
+  static const String _createViewedCatalogs =
+      '''
+    CREATE TABLE $_viewedCatalogsTable (
+      scope TEXT NOT NULL,
+      comic_path_key TEXT NOT NULL,
+      chapter_ids TEXT NOT NULL,
+      guest_chapter_id TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (scope, comic_path_key)
+    )
+  ''';
 
   final LocalLibraryDirectoryProvider _directoryProvider;
   final LocalLibraryNowProvider _now;
@@ -147,7 +160,17 @@ class LocalLibraryStore {
     }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
   }
 
-  Future<void> removeCollection(String scope, String comicHref) async {
+  Future<void> removeCollection(String scope, String comicHref) =>
+      _removeEntry(_collectionsTable, scope, comicHref);
+
+  Future<void> removeHistory(String scope, String comicHref) =>
+      _removeEntry(_historyTable, scope, comicHref);
+
+  Future<void> _removeEntry(
+    String table,
+    String scope,
+    String comicHref,
+  ) async {
     await ensureInitialized();
     final String normalizedScope = scope.trim();
     final String comicPathKey = _pathKeyForHref(comicHref);
@@ -155,23 +178,72 @@ class LocalLibraryStore {
       return;
     }
     await _database!.delete(
-      _collectionsTable,
+      table,
       where: 'id = ?',
       whereArgs: <Object>[_entryId(normalizedScope, comicPathKey)],
     );
   }
 
-  Future<void> removeHistory(String scope, String comicHref) async {
+  Future<void> recordViewedCatalog(String scope, DetailPageData page) async {
+    final comicPath = UriKeys.catalogPath(page.uri);
+    final chapterIds = page.siteChapterIds;
+    if (comicPath.isEmpty || chapterIds.isEmpty) return;
+    final snapshot = jsonEncode(chapterIds.toList()..sort());
     await ensureInitialized();
-    final String normalizedScope = scope.trim();
-    final String comicPathKey = _pathKeyForHref(comicHref);
-    if (normalizedScope.isEmpty || comicPathKey.isEmpty) {
-      return;
+    await _database!.execute(
+      '''
+      WITH previous AS (
+        SELECT chapter_ids, guest_chapter_id FROM $_viewedCatalogsTable
+        WHERE scope = ?1 AND comic_path_key = ?2
+      )
+      INSERT OR REPLACE INTO $_viewedCatalogsTable
+        (scope, comic_path_key, chapter_ids, guest_chapter_id)
+      SELECT ?1, ?2, ?3, COALESCE((SELECT guest_chapter_id FROM previous), '')
+      WHERE (SELECT chapter_ids FROM previous) IS NOT ?3
+    ''',
+      [scope, comicPath, snapshot],
+    );
+  }
+
+  Future<Map<String, ViewedCatalog>> viewedChaptersForCollections(
+    String scope,
+    List<ProfileLibraryItem> items,
+  ) async {
+    if (items.isEmpty) return const {};
+    final comicPaths = {
+      for (final item in items) item.href: UriKeys.catalogPath(item.href),
+    };
+    final paths = comicPaths.values.toSet();
+    await ensureInitialized();
+    final rows = await _database!.query(
+      _viewedCatalogsTable,
+      columns: ['comic_path_key', 'chapter_ids', 'guest_chapter_id'],
+      where:
+          'scope = ? AND comic_path_key IN (${List.filled(paths.length, '?').join(', ')})',
+      whereArgs: [scope, ...paths],
+    );
+    final snapshots = <String, ViewedCatalog>{};
+    for (final row in rows) {
+      final path = row['comic_path_key']! as String;
+      final ids = jsonDecode(row['chapter_ids']! as String) as List;
+      snapshots[path] = (
+        chapterIds: ids.cast<String>().toSet(),
+        guestChapterId: row['guest_chapter_id']! as String,
+      );
     }
-    await _database!.delete(
-      _historyTable,
-      where: 'id = ?',
-      whereArgs: <Object>[_entryId(normalizedScope, comicPathKey)],
+    return {
+      for (final entry in comicPaths.entries)
+        if (snapshots[entry.value] case final snapshot?) entry.key: snapshot,
+    };
+  }
+
+  Future<void> rememberGuestUpdate(String href, String chapterId) async {
+    await ensureInitialized();
+    await _database!.update(
+      _viewedCatalogsTable,
+      {'guest_chapter_id': chapterId},
+      where: 'scope = ? AND comic_path_key = ? AND guest_chapter_id <> ?',
+      whereArgs: [guestScope, UriKeys.catalogPath(href), chapterId],
     );
   }
 
@@ -298,102 +370,76 @@ class LocalLibraryStore {
           <Object>[scope, limit, offset],
         );
       case ProfileCollectionSort.latestUpdate:
-        return _database!.query(
-          _collectionsTable,
-          where: 'scope = ?',
-          whereArgs: <Object>[scope],
-          orderBy: 'updated_at DESC, added_at_ms DESC',
-          limit: limit,
-          offset: offset,
-        );
       case ProfileCollectionSort.alphabetical:
         return _database!.query(
           _collectionsTable,
           where: 'scope = ?',
           whereArgs: <Object>[scope],
-          orderBy: 'title COLLATE NOCASE ASC, added_at_ms DESC',
+          orderBy: sort == ProfileCollectionSort.latestUpdate
+              ? 'updated_at DESC, added_at_ms DESC'
+              : 'title COLLATE NOCASE ASC, added_at_ms DESC',
           limit: limit,
           offset: offset,
         );
     }
   }
 
-  Future<void> recordHistoryFromDetail(
-    String scope,
-    DetailPageData page,
-  ) async {
-    await ensureInitialized();
-    final String normalizedScope = scope.trim();
-    final String href = page.uri.trim();
-    final String comicPathKey = _pathKeyForHref(href);
-    if (normalizedScope.isEmpty || comicPathKey.isEmpty) {
-      return;
-    }
-    final String id = _entryId(normalizedScope, comicPathKey);
-    final Map<String, Object?> existing = await _historyRowForId(id);
-    final String existingChapterLabel =
-        (existing['chapter_label'] as String?)?.trim() ?? '';
-    final String existingChapterHref =
-        (existing['chapter_href'] as String?)?.trim() ?? '';
-    final String coverUrl = page.coverUrl.trim().isNotEmpty
-        ? page.coverUrl.trim()
-        : (existing['cover_url'] as String?)?.trim() ?? '';
-    final String title = page.title.trim().isNotEmpty
-        ? page.title.trim()
-        : (existing['title'] as String?)?.trim() ?? '';
-    final String comicHref = href.isNotEmpty
-        ? href
-        : (existing['comic_href'] as String?)?.trim() ?? '';
-
-    await _database!.insert(_historyTable, <String, Object?>{
-      'id': id,
-      'scope': normalizedScope,
-      'comic_path_key': comicPathKey,
-      'title': title,
-      'cover_url': coverUrl,
-      'comic_href': comicHref,
-      // 保留最近章节，详情页写入不覆盖继续阅读。
-      'chapter_label': existingChapterLabel,
-      'chapter_href': existingChapterHref,
-      'visited_at_ms': _now().millisecondsSinceEpoch,
-    }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
-    await _trimHistory(normalizedScope);
-  }
+  Future<void> recordHistoryFromDetail(String scope, DetailPageData page) =>
+      _recordHistory(
+        scope,
+        comicHref: page.uri,
+        title: page.title,
+        coverUrl: page.coverUrl,
+      );
 
   Future<void> recordHistoryFromReader(
     String scope,
     ReaderPageData page, {
     required String coverUrl,
+  }) => _recordHistory(
+    scope,
+    comicHref: page.catalogHref,
+    title: page.comicTitle,
+    coverUrl: coverUrl,
+    chapterLabel: page.chapterTitle,
+    chapterHref: page.uri,
+  );
+
+  Future<void> _recordHistory(
+    String scope, {
+    required String comicHref,
+    required String title,
+    required String coverUrl,
+    String? chapterLabel,
+    String? chapterHref,
   }) async {
+    final normalizedScope = scope.trim();
+    final path = _pathKeyForHref(comicHref);
+    if (normalizedScope.isEmpty || path.isEmpty) return;
     await ensureInitialized();
-    final String normalizedScope = scope.trim();
-    final String catalogHref = page.catalogHref.trim();
-    final String comicPathKey = _pathKeyForHref(catalogHref);
-    if (normalizedScope.isEmpty || comicPathKey.isEmpty) {
-      return;
-    }
-    final String id = _entryId(normalizedScope, comicPathKey);
-    final Map<String, Object?> existing = await _historyRowForId(id);
-    final String resolvedCoverUrl = coverUrl.trim().isNotEmpty
-        ? coverUrl.trim()
-        : (existing['cover_url'] as String?)?.trim() ?? '';
-    final String title = page.comicTitle.trim().isNotEmpty
-        ? page.comicTitle.trim()
-        : (existing['title'] as String?)?.trim() ?? '';
-    final String comicHref = catalogHref.isNotEmpty
-        ? catalogHref
-        : (existing['comic_href'] as String?)?.trim() ?? '';
-    await _database!.insert(_historyTable, <String, Object?>{
-      'id': id,
-      'scope': normalizedScope,
-      'comic_path_key': comicPathKey,
-      'title': title,
-      'cover_url': resolvedCoverUrl,
-      'comic_href': comicHref,
-      'chapter_label': page.chapterTitle.trim(),
-      'chapter_href': page.uri.trim(),
-      'visited_at_ms': _now().millisecondsSinceEpoch,
-    }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
+    await _database!.execute(
+      '''
+      WITH previous AS (SELECT * FROM $_historyTable WHERE id = ?1)
+      INSERT OR REPLACE INTO $_historyTable
+        (id, scope, comic_path_key, comic_href, title, cover_url, chapter_label, chapter_href, visited_at_ms)
+      VALUES (?1, ?2, ?3, ?4,
+        COALESCE(NULLIF(?5, ''), (SELECT title FROM previous), ''),
+        COALESCE(NULLIF(?6, ''), (SELECT cover_url FROM previous), ''),
+        COALESCE(?7, (SELECT chapter_label FROM previous), ''),
+        COALESCE(?8, (SELECT chapter_href FROM previous), ''), ?9)
+      ''',
+      [
+        _entryId(normalizedScope, path),
+        normalizedScope,
+        path,
+        comicHref.trim(),
+        title.trim(),
+        coverUrl.trim(),
+        chapterLabel?.trim(),
+        chapterHref?.trim(),
+        _now().millisecondsSinceEpoch,
+      ],
+    );
     await _trimHistory(normalizedScope);
   }
 
@@ -477,7 +523,7 @@ class LocalLibraryStore {
     _database = await databaseFactory.openDatabase(
       path,
       options: sqflite.OpenDatabaseOptions(
-        version: 6,
+        version: 7,
         onCreate: (sqflite.Database db, int version) async {
           await db.execute('''
             CREATE TABLE IF NOT EXISTS $_collectionsTable (
@@ -537,6 +583,7 @@ class LocalLibraryStore {
             CREATE INDEX IF NOT EXISTS idx_blocked_type_added_at
             ON $_blockedTable(type, added_at_ms DESC)
           ''');
+          await db.execute(_createViewedCatalogs);
         },
         onUpgrade: (sqflite.Database db, int oldVersion, int newVersion) async {
           if (oldVersion < 3) {
@@ -575,6 +622,9 @@ class LocalLibraryStore {
           if (oldVersion < 6) {
             await db.execute('DROP TABLE IF EXISTS library_meta');
           }
+          if (oldVersion < 7) {
+            await db.execute(_createViewedCatalogs);
+          }
         },
       ),
     );
@@ -603,19 +653,6 @@ class LocalLibraryStore {
     if (notify) {
       blockedRevisionNotifier.value += 1;
     }
-  }
-
-  Future<Map<String, Object?>> _historyRowForId(String id) async {
-    final List<Map<String, Object?>> rows = await _database!.query(
-      _historyTable,
-      where: 'id = ?',
-      whereArgs: <Object>[id],
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      return const <String, Object?>{};
-    }
-    return rows.first;
   }
 
   Future<void> _trimHistory(String scope) async {

@@ -52,6 +52,8 @@ class ProfilePageView extends StatelessWidget {
     required this.onOpenHistoryPage,
     required this.onOpenCachedComicPage,
     required this.onOpenBlockedPage,
+    this.updatedCollectionHrefs = const <String>{},
+    this.onOpenUpdatedComic,
     this.onOpenCollectionsPage,
     this.onOpenHistoryPageNumber,
     this.onOpenBlockedPageNumber,
@@ -94,6 +96,8 @@ class ProfilePageView extends StatelessWidget {
   final VoidCallback onOpenHistoryPage;
   final VoidCallback onOpenCachedComicPage;
   final VoidCallback onOpenBlockedPage;
+  final Set<String> updatedCollectionHrefs;
+  final ValueChanged<String>? onOpenUpdatedComic;
   final ValueChanged<int>? onOpenCollectionsPage;
   final ValueChanged<int>? onOpenHistoryPageNumber;
   final ValueChanged<int>? onOpenBlockedPageNumber;
@@ -169,7 +173,7 @@ class ProfilePageView extends StatelessWidget {
         return _buildComicCollectionSection(
           items: collectionCards,
           emptyMessage: '还没有收藏的漫画。',
-          onTap: onOpenComic,
+          onTap: _openCollection,
           isLoading: isLoading,
           pager: page.collectionsPager,
           onOpenPage: onOpenCollectionsPage,
@@ -225,7 +229,7 @@ class ProfilePageView extends StatelessWidget {
                       width: libraryPreviewWidth,
                       child: _LibraryCard(
                         item: item,
-                        onTap: () => onOpenComic(item.href),
+                        onTap: () => _openCollection(item.href),
                       ),
                     );
                   },
@@ -446,11 +450,19 @@ class ProfilePageView extends StatelessWidget {
     );
   }
 
+  void _openCollection(String href) {
+    final open = updatedCollectionHrefs.contains(href)
+        ? onOpenUpdatedComic ?? onOpenComic
+        : onOpenComic;
+    open(href);
+  }
+
   ComicCardData _collectionCardData(ProfileLibraryItem item) {
     return ComicCardData(
       title: item.title,
       subtitle: item.subtitle,
       secondaryText: item.secondaryText,
+      badge: updatedCollectionHrefs.contains(item.href) ? 'NEW' : '',
       coverUrl: item.coverUrl,
       href: item.href,
     );

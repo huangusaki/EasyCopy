@@ -105,15 +105,9 @@ class AppTheme {
   );
 
   static ThemeData buildWarmLightTheme() {
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: _seedBrown,
-      primary: _seedBrown,
-      secondary: _accentOrange,
-      surface: _warmLightBackground,
-      surfaceTint: _seedBrown,
       brightness: Brightness.light,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: _seedBrown,
       onPrimary: Colors.white,
       primaryContainer: const Color(0xFFF2DCC4),
@@ -140,19 +134,14 @@ class AppTheme {
 
     return _buildTheme(
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: _warmLightBackground,
       semanticColors: _warmLightSemanticColors,
     );
   }
 
   static ThemeData buildWarmDarkTheme() {
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: _seedBrown,
-      primary: const Color(0xFFE3B695),
-      secondary: _accentOrange,
       brightness: Brightness.dark,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: const Color(0xFFEFC09A),
       onPrimary: const Color(0xFF44260D),
       primaryContainer: const Color(0xFF6A4426),
@@ -177,7 +166,6 @@ class AppTheme {
 
     return _buildTheme(
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: _warmDarkBackground,
       semanticColors: _warmDarkSemanticColors,
     );
   }
@@ -186,13 +174,9 @@ class AppTheme {
     const Color blueSeed = Color(0xFF6B7FE8);
     const Color pinkSeed = Color(0xFFE85F95);
 
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: blueSeed,
-      primary: blueSeed,
-      secondary: pinkSeed,
       brightness: Brightness.light,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: blueSeed,
       onPrimary: Colors.white,
       primaryContainer: const Color(0xFFDDE2FF),
@@ -241,11 +225,9 @@ class AppTheme {
   static ThemeData buildPureWhiteTheme() {
     const Color inkSeed = Color(0xFF1A1A1A);
 
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: inkSeed,
       brightness: Brightness.light,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: inkSeed,
       onPrimary: Colors.white,
       primaryContainer: const Color(0xFFE8E8E8),
@@ -272,7 +254,6 @@ class AppTheme {
 
     return _buildTheme(
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: const Color(0xFFFFFFFF),
       semanticColors: const AppSemanticColors(
         success: Color(0xFF16A34A),
         onSuccess: Colors.white,
@@ -286,11 +267,9 @@ class AppTheme {
     // 浅灰强调色避免选中态过亮。
     const Color accentGray = Color(0xFFD6D6D6);
 
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: paperSeed,
       brightness: Brightness.dark,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: accentGray,
       onPrimary: const Color(0xFF141414),
       primaryContainer: const Color(0xFF2E2E2E),
@@ -317,7 +296,6 @@ class AppTheme {
 
     return _buildTheme(
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: const Color(0xFF000000),
       semanticColors: const AppSemanticColors(
         success: Color(0xFF22C55E),
         onSuccess: Color(0xFF052E14),
@@ -330,13 +308,9 @@ class AppTheme {
     const Color blueSeed = Color(0xFF5B9CC4);
     const Color greenSeed = Color(0xFF5FB48A);
 
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: blueSeed,
-      primary: blueSeed,
-      secondary: greenSeed,
       brightness: Brightness.light,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: blueSeed,
       onPrimary: Colors.white,
       primaryContainer: const Color(0xFFD3EAFB),
@@ -386,12 +360,9 @@ class AppTheme {
     const Color orangeSeed = Color(0xFFE07B3F);
     const Color softPeachBackground = Color(0xFFFFF3E6);
 
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: orangeSeed,
-      primary: orangeSeed,
       brightness: Brightness.light,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: orangeSeed,
       onPrimary: Colors.white,
       primaryContainer: const Color(0xFFFFE0C4),
@@ -418,12 +389,7 @@ class AppTheme {
 
     return _buildTheme(
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: softPeachBackground,
-      semanticColors: const AppSemanticColors(
-        success: Color(0xFF18A558),
-        onSuccess: Colors.white,
-        successContainer: Color(0xFFCFEBD9),
-      ),
+      semanticColors: _warmLightSemanticColors,
     );
   }
 
@@ -431,12 +397,9 @@ class AppTheme {
     const Color greenSeed = Color(0xFF4A7B5A);
     const Color softGreenBackground = Color(0xFFC7EDCC);
 
-    final ColorScheme base = ColorScheme.fromSeed(
+    final ColorScheme colorScheme = ColorScheme.fromSeed(
       seedColor: greenSeed,
-      primary: greenSeed,
       brightness: Brightness.light,
-    );
-    final ColorScheme colorScheme = base.copyWith(
       primary: greenSeed,
       onPrimary: Colors.white,
       primaryContainer: const Color(0xFFD4EDD9),
@@ -463,7 +426,6 @@ class AppTheme {
 
     return _buildTheme(
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: softGreenBackground,
       semanticColors: const AppSemanticColors(
         success: Color(0xFF2D8E4F),
         onSuccess: Colors.white,
@@ -483,13 +445,20 @@ class AppTheme {
 
   static ThemeData _buildTheme({
     required ColorScheme colorScheme,
-    required Color scaffoldBackgroundColor,
     required AppSemanticColors semanticColors,
+    Color? scaffoldBackgroundColor,
   }) {
     final bool useWindowsFontStack = PlatformCapabilities.isWindows;
+    const buttonShape = RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(18)),
+    );
+    final inputBorder = OutlineInputBorder(
+      borderSide: BorderSide(color: colorScheme.outlineVariant),
+      borderRadius: BorderRadius.circular(18),
+    );
     final ThemeData theme = ThemeData(
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: scaffoldBackgroundColor,
+      scaffoldBackgroundColor: scaffoldBackgroundColor ?? colorScheme.surface,
       useMaterial3: true,
       pageTransitionsTheme: const PageTransitionsTheme(
         builders: <TargetPlatform, PageTransitionsBuilder>{
@@ -553,18 +522,10 @@ class AppTheme {
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-        ),
+        style: FilledButton.styleFrom(shape: buttonShape),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(18),
-          ),
-        ),
+        style: OutlinedButton.styleFrom(shape: buttonShape),
       ),
       switchTheme: SwitchThemeData(
         thumbColor: WidgetStateProperty.resolveWith<Color?>((states) {
@@ -588,17 +549,10 @@ class AppTheme {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: colorScheme.surfaceContainerLow,
-        border: OutlineInputBorder(
-          borderSide: BorderSide(color: colorScheme.outlineVariant),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderSide: BorderSide(color: colorScheme.outlineVariant),
-          borderRadius: BorderRadius.circular(18),
-        ),
-        focusedBorder: OutlineInputBorder(
+        border: inputBorder,
+        enabledBorder: inputBorder,
+        focusedBorder: inputBorder.copyWith(
           borderSide: BorderSide(color: colorScheme.primary),
-          borderRadius: BorderRadius.circular(18),
         ),
       ),
     );
@@ -640,25 +594,20 @@ extension WallpaperThemeOverlay on ThemeData {
         alpha: 0.88,
       ),
     );
-    final CardThemeData baseCardTheme = cardTheme;
-    final BottomSheetThemeData baseBottomSheetTheme = bottomSheetTheme;
-    final NavigationBarThemeData baseNavigationBarTheme = navigationBarTheme;
-    final InputDecorationThemeData baseInputDecorationTheme =
-        inputDecorationTheme;
     return copyWith(
       colorScheme: overlayScheme,
       scaffoldBackgroundColor: Colors.transparent,
       canvasColor: Colors.transparent,
-      cardTheme: baseCardTheme.copyWith(
+      cardTheme: cardTheme.copyWith(
         color: overlayScheme.surface.withValues(alpha: 0.8),
       ),
-      bottomSheetTheme: baseBottomSheetTheme.copyWith(
+      bottomSheetTheme: bottomSheetTheme.copyWith(
         backgroundColor: overlayScheme.surface.withValues(alpha: 0.92),
       ),
-      navigationBarTheme: baseNavigationBarTheme.copyWith(
+      navigationBarTheme: navigationBarTheme.copyWith(
         backgroundColor: overlayScheme.surface.withValues(alpha: 0.4),
       ),
-      inputDecorationTheme: baseInputDecorationTheme.copyWith(
+      inputDecorationTheme: inputDecorationTheme.copyWith(
         fillColor: overlayScheme.surfaceContainerLow,
       ),
     );

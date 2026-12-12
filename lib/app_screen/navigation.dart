@@ -22,14 +22,7 @@ extension _AppScreenNavigation on _AppScreenState {
     _setStateIfMounted();
     if (isProfileUri(_currentUri) &&
         AppConfig.profileSubviewForUri(_currentUri) == ProfileSubview.blocked) {
-      unawaited(
-        _loadProfilePage(
-          targetUri: _currentUri,
-          forceRefresh: true,
-          preserveVisiblePage: true,
-          historyMode: NavigationIntent.preserve,
-        ),
-      );
+      unawaited(_reloadCurrentRoute(bypassCache: true));
     }
   }
 
@@ -50,20 +43,19 @@ extension _AppScreenNavigation on _AppScreenState {
   NavigationRequestContext _createNavigationRequestContext(
     Uri uri, {
     required int targetTabIndex,
-
     required bool preserveVisiblePage,
   }) {
-    final Uri targetUri = AppConfig.rewriteToCurrentHost(uri);
     return NavigationRequestContext(
       requestId: ++_nav.nextNavigationRequestId,
       targetTabIndex: targetTabIndex,
-      routeKey: AppConfig.routeKeyForUri(targetUri),
+      routeKey: AppConfig.routeKeyForUri(uri),
       preserveVisiblePage: preserveVisiblePage,
     );
   }
 
   bool _canCommitRequest(NavigationRequestContext request) {
-    return !_sessionController.isLoggingOut &&
+    return mounted &&
+        !_sessionController.isLoggingOut &&
         canCommitNavigationRequest(
           currentSelectedIndex: _nav.selectedIndex,
           currentEntry: _tabSessionStore.currentEntry(request.targetTabIndex),
@@ -134,26 +126,17 @@ extension _AppScreenNavigation on _AppScreenState {
     _tabSessionStore.abandonCurrentRequest(tabIndex);
   }
 
-  bool _mutateOwnedRequestEntry(
+  void _mutateOwnedRequestEntry(
     NavigationRequestContext request,
     PrimaryTabRouteEntry Function(PrimaryTabRouteEntry entry) updater, {
     required String phase,
   }) {
     if (!_canCommitRequest(request)) {
       _recordDiscardedMutation(request, phase: phase);
-      return false;
+      return;
     }
     _mutateSessionState(() {
       _tabSessionStore.updateCurrent(request.targetTabIndex, updater);
-    }, syncSearch: request.targetTabIndex == _nav.selectedIndex);
-    return true;
-  }
-
-  bool _shouldActivateAsyncResultTab(int targetTabIndex) {
-    return shouldActivateTargetTab(
-      currentSelectedIndex: _nav.selectedIndex,
-      targetTabIndex: targetTabIndex,
-      phase: TabActivationPhase.asyncLoadResult,
-    );
+    });
   }
 }

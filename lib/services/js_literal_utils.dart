@@ -5,7 +5,6 @@ class JavaScriptLiteralParser {
   int _index;
 
   Object? parse({bool requireExhausted = true}) {
-    skipWhitespace();
     final Object? value = _parseValue();
     skipWhitespace();
     if (requireExhausted && !_isAtEnd) {
@@ -118,7 +117,6 @@ class JavaScriptLiteralParser {
   }
 
   String _parseObjectKey() {
-    skipWhitespace();
     if (_isAtEnd) {
       _fail('缺少对象键');
     }
@@ -161,16 +159,6 @@ class JavaScriptLiteralParser {
       final int escape = source.codeUnitAt(_index);
       _index += 1;
       switch (escape) {
-        case 0x22:
-          buffer.write('"');
-        case 0x27:
-          buffer.write("'");
-        case 0x60:
-          buffer.write('`');
-        case 0x5C:
-          buffer.write(r'\');
-        case 0x2F:
-          buffer.write('/');
         case 0x62:
           buffer.write('\b');
         case 0x66:
@@ -204,42 +192,24 @@ class JavaScriptLiteralParser {
     return value;
   }
 
-  num _parseNumber() {
+  void _consumeDigits(String error) {
     final int start = _index;
-    if (consumeChar(0x2D)) {
-      if (_isAtEnd || !_isDigit(source.codeUnitAt(_index))) {
-        _fail('数字格式无效');
-      }
-    }
-
     while (!_isAtEnd && _isDigit(source.codeUnitAt(_index))) {
       _index += 1;
     }
+    if (_index == start) _fail(error);
+  }
+
+  num _parseNumber() {
+    final int start = _index;
+    consumeChar(0x2D);
+    _consumeDigits('数字格式无效');
     if (consumeChar(0x2E)) {
-      if (_isAtEnd || !_isDigit(source.codeUnitAt(_index))) {
-        _fail('数字格式无效');
-      }
-      while (!_isAtEnd && _isDigit(source.codeUnitAt(_index))) {
-        _index += 1;
-      }
+      _consumeDigits('数字格式无效');
     }
-    if (!_isAtEnd) {
-      final int char = source.codeUnitAt(_index);
-      if (char == 0x65 || char == 0x45) {
-        _index += 1;
-        if (!_isAtEnd) {
-          final int sign = source.codeUnitAt(_index);
-          if (sign == 0x2B || sign == 0x2D) {
-            _index += 1;
-          }
-        }
-        if (_isAtEnd || !_isDigit(source.codeUnitAt(_index))) {
-          _fail('数字指数格式无效');
-        }
-        while (!_isAtEnd && _isDigit(source.codeUnitAt(_index))) {
-          _index += 1;
-        }
-      }
+    if (consumeChar(0x65) || consumeChar(0x45)) {
+      if (!consumeChar(0x2B)) consumeChar(0x2D);
+      _consumeDigits('数字指数格式无效');
     }
 
     final String raw = source.substring(start, _index);
@@ -346,11 +316,9 @@ String extractJsCallStringArg(
         if (index == argumentIndex) {
           return value is String ? value.trim() : '';
         }
-        parser.skipWhitespace();
         if (!parser.consumeChar(0x2C)) {
           break;
         }
-        parser.skipWhitespace();
       }
     } on FormatException {
       continue;

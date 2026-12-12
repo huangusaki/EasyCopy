@@ -180,12 +180,10 @@ class SiteHtmlPageParser {
       SiteHtmlRules.discoverCards,
     );
     if (items.isEmpty) {
-      items = _discoverItemsFromInlineList(uri, document);
+      items = _discoverItemsFromInlineList(document);
     }
     final dom.Element? pager = document.querySelector('.page-all');
-    final List<dom.Element> totalLabels = pager == null
-        ? const <dom.Element>[]
-        : pager.querySelectorAll('.page-total').toList(growable: false);
+    final totalLabels = _querySelectorAll(pager, '.page-total');
 
     return DiscoverPageData(
       title: _pageTitle(document),
@@ -194,7 +192,7 @@ class SiteHtmlPageParser {
       items: items,
       pager: PagerData(
         currentLabel: _queryText(pager, '.page-all-item.active a'),
-        totalLabel: totalLabels.isEmpty ? '' : _text(totalLabels.last),
+        totalLabel: _text(totalLabels.lastOrNull),
         prevHref: _linkUrl(
           uri,
           _querySelector(pager, '.prev a') ??
@@ -276,16 +274,8 @@ class SiteHtmlPageParser {
   ReaderPageData _buildReaderPage(Uri uri, String html, dom.Document document) {
     final String headerText = _queryText(document, 'h4.header');
     final String pageTitle = _pageTitle(document);
-    final List<String> headerParts = headerText
-        .split('/')
-        .map(_cleanText)
-        .where((String value) => value.isNotEmpty)
-        .toList(growable: false);
-    final List<String> titleParts = pageTitle
-        .split(RegExp(r'\s*-\s*'))
-        .map(_cleanText)
-        .where((String value) => value.isNotEmpty)
-        .toList(growable: false);
+    final headerParts = _mapText(headerText.split('/'));
+    final titleParts = _mapText(pageTitle.split('-'));
     final String contentKey = _scriptStringValue(html, 'contentKey');
     final String cct = _scriptStringValue(html, 'cct');
 
@@ -345,12 +335,6 @@ class SiteHtmlPageParser {
         uri,
         _querySelector(document, '.comicContent-prev.list a[href]'),
       ),
-      contentKey:
-          chapterTitle.isEmpty &&
-              progressLabel.isEmpty &&
-              uri.pathSegments.isEmpty
-          ? contentKey
-          : '',
     );
   }
 
@@ -393,10 +377,8 @@ class SiteHtmlPageParser {
                 ccz: request.ccz,
                 encryptedResults: await loadDetailChapterResults(request),
               );
-          if (parsed.chapterGroups.isNotEmpty || parsed.chapters.isNotEmpty) {
-            chapterGroups = parsed.chapterGroups;
-            chapters = parsed.chapters;
-          }
+          chapterGroups = parsed.chapterGroups;
+          chapters = parsed.chapters;
         } catch (_) {
           chapterGroups = const <ChapterGroupData>[];
           chapters = const <ChapterData>[];
@@ -406,10 +388,7 @@ class SiteHtmlPageParser {
 
     if (chapterGroups.isEmpty && chapters.isEmpty) {
       chapterGroups = _parseChapterGroupsFromDom(document, uri);
-      chapters = _uniqueBy<ChapterData>(
-        chapterGroups.expand((ChapterGroupData group) => group.chapters),
-        (ChapterData chapter) => chapter.href,
-      );
+      chapters = _flattenChapters(chapterGroups);
       if (chapters.isEmpty) {
         chapters = _collectChapterLinks(document, uri);
       }
@@ -429,32 +408,19 @@ class SiteHtmlPageParser {
         _querySelector(document, '.comicParticulars-left-img img'),
       ),
       aliases: _infoValue(infoRows, '別名'),
-      authors: _mapText(authors.map(_text)).join(' / '),
-      authorLinks: authors
-          .map((dom.Element anchor) {
-            final String label = _text(anchor);
-            final String href = _linkUrl(uri, anchor);
-            if (label.isEmpty || href.isEmpty) {
-              return null;
-            }
-            return LinkAction(label: label, href: href, active: false);
-          })
-          .whereType<LinkAction>()
-          .toList(growable: false),
+      authors: authors
+          .map(_text)
+          .where((label) => label.isNotEmpty)
+          .join(' / '),
+      authorLinks: _collectLinks(uri, authors),
       updatedAt: _infoValue(infoRows, '最後更新'),
       status: _infoValue(infoRows, '狀態'),
       summary: _queryText(document, '.intro'),
-      tags: _querySelectorAll(document, '.comicParticulars-tag a')
-          .map((dom.Element anchor) {
-            final String label = _text(anchor).replaceFirst(RegExp(r'^#'), '');
-            final String href = _linkUrl(uri, anchor);
-            if (label.isEmpty || href.isEmpty) {
-              return null;
-            }
-            return LinkAction(label: label, href: href, active: false);
-          })
-          .whereType<LinkAction>()
-          .toList(growable: false),
+      tags: _collectLinks(
+        uri,
+        _querySelectorAll(document, '.comicParticulars-tag a'),
+        tags: true,
+      ),
       comicId: comicId,
       isCollected:
           collectText.isNotEmpty &&
@@ -480,7 +446,7 @@ class SiteHtmlPageParser {
     }
     final String slug = _cleanText(segments[1]);
     final String dnt = _attr(document.querySelector('#dnt'), 'value');
-    final String ccz = _cleanText(extractAssignedJavaScriptString(html, 'ccz'));
+    final String ccz = _scriptStringValue(html, 'ccz');
     if (slug.isEmpty || dnt.isEmpty || ccz.isEmpty) {
       return null;
     }
@@ -556,18 +522,11 @@ class SiteHtmlPageParser {
       throw SiteHtmlPageParseException('详情页章节数据格式异常：${pageUri.path}');
     }
 
-    final Map<String, Object?> payload = decoded.map(
-      (Object? key, Object? value) => MapEntry(key.toString(), value),
-    );
-    final Map<String, Object?> build = asStringKeyMap(payload['build']);
+    final Map<String, Object?> build = asStringKeyMap(decoded['build']);
     final buildPath = _stringValue(build['path_word']);
     final pathWord = buildPath.isNotEmpty ? buildPath : slug;
     final Map<int, String> typeLabels = _chapterTypeLabels(build['type']);
-    final List<Map<String, Object?>> groupMaps = _chapterGroupMaps(
-      payload['groups'],
-    );
-
-    final List<ChapterGroupData> groups = groupMaps
+    final List<ChapterGroupData> groups = _chapterGroupMaps(decoded['groups'])
         .map((Map<String, Object?> group) {
           final String groupName = _normalizeGroupName(
             _stringValue(group['name']),
@@ -582,7 +541,7 @@ class SiteHtmlPageParser {
                     ? name
                     : typeLabels[(chapter['type'] as num?)?.toInt() ?? 0] ??
                           '章节';
-                if (chapterId.isEmpty || label.isEmpty) {
+                if (chapterId.isEmpty) {
                   return null;
                 }
                 return ChapterData(
@@ -605,11 +564,10 @@ class SiteHtmlPageParser {
         .where((ChapterGroupData group) => group.chapters.isNotEmpty)
         .toList(growable: false);
 
-    final List<ChapterData> chapters = _uniqueBy<ChapterData>(
-      groups.expand((ChapterGroupData group) => group.chapters),
-      (ChapterData chapter) => chapter.href,
+    return ParsedDetailChapters(
+      chapterGroups: groups,
+      chapters: _flattenChapters(groups),
     );
-    return ParsedDetailChapters(chapterGroups: groups, chapters: chapters);
   }
 
   List<ChapterGroupData> _parseChapterGroupsFromDom(
@@ -618,17 +576,16 @@ class SiteHtmlPageParser {
   ) {
     bool isLikelyChapterGroupLabel(String label) {
       final String normalized = _cleanText(label).replaceAll(' ', '');
-      return normalized.isNotEmpty &&
-          (normalized == '全部' ||
-              normalized.contains('全部') ||
-              normalized.contains('番外') ||
-              normalized.contains('單話') ||
-              normalized.contains('单话') ||
-              normalized == '話' ||
-              normalized.endsWith('話') ||
-              normalized.contains('卷') ||
-              normalized.contains('單行本') ||
-              normalized.contains('单行本'));
+      return normalized.endsWith('話') ||
+          const [
+            '全部',
+            '番外',
+            '單話',
+            '单话',
+            '卷',
+            '單行本',
+            '单行本',
+          ].any(normalized.contains);
     }
 
     String normalizeTarget(String value) {
@@ -644,7 +601,7 @@ class SiteHtmlPageParser {
           normalized.contains('?')) {
         return '';
       }
-      return '#${normalized.replaceFirst(RegExp(r'^#'), '')}';
+      return '#$normalized';
     }
 
     List<String> controlTargets(dom.Element node) {
@@ -653,7 +610,7 @@ class SiteHtmlPageParser {
         normalizeTarget(_attr(node, 'data-target')),
         normalizeTarget(_attr(node, 'data-bs-target')),
         normalizeTarget(_attr(node, 'aria-controls')),
-      ]).where((String item) => item.startsWith('#')).toList(growable: false);
+      ]);
     }
 
     final List<_ChapterGroupControl> controls = _uniqueBy<_ChapterGroupControl>(
@@ -667,10 +624,9 @@ class SiteHtmlPageParser {
           .entries
           .map((MapEntry<int, dom.Element> entry) {
             final dom.Element control = entry.value;
+            final label = _text(control);
             return _ChapterGroupControl(
-              label: _text(control).isNotEmpty
-                  ? _text(control)
-                  : '列表 ${entry.key + 1}',
+              label: label.isNotEmpty ? label : '列表 ${entry.key + 1}',
               targets: controlTargets(control),
             );
           })
@@ -707,25 +663,14 @@ class SiteHtmlPageParser {
     int sequentialPaneIndex = 0;
 
     for (final _ChapterGroupControl control in controls) {
-      _ChapterGroupPane? pane = panes.cast<_ChapterGroupPane?>().firstWhere((
-        _ChapterGroupPane? candidate,
-      ) {
-        return candidate != null &&
-            control.targets.any((String target) {
-              return target.isNotEmpty &&
-                  (candidate.target == target ||
-                      candidate.labelledBy == target);
-            });
-      }, orElse: () => null);
-      if (pane == null && control.targets.isEmpty) {
-        pane = panes.cast<_ChapterGroupPane?>().firstWhere((
-          _ChapterGroupPane? candidate,
-        ) {
-          return candidate != null &&
-              candidate.index >= sequentialPaneIndex &&
+      final pane = panes.where((candidate) {
+        if (control.targets.isEmpty) {
+          return candidate.index >= sequentialPaneIndex &&
               !consumedPaneIndices.contains(candidate.index);
-        }, orElse: () => null);
-      }
+        }
+        return control.targets.contains(candidate.target) ||
+            control.targets.contains(candidate.labelledBy);
+      }).firstOrNull;
       if (pane == null && !isLikelyChapterGroupLabel(control.label)) {
         continue;
       }
@@ -753,17 +698,10 @@ class SiteHtmlPageParser {
       );
     }
 
-    return _uniqueBy<ChapterGroupData>(
-      groups.where((ChapterGroupData group) {
-        return group.label.isNotEmpty || group.chapters.isNotEmpty;
-      }),
-      (ChapterGroupData group) {
-        final String firstHref = group.chapters.isEmpty
-            ? ''
-            : group.chapters.first.href;
-        return '${_cleanText(group.label)}::$firstHref';
-      },
-    );
+    return _uniqueBy<ChapterGroupData>(groups, (group) {
+      final firstHref = group.chapters.firstOrNull?.href ?? '';
+      return '${group.label}::$firstHref';
+    });
   }
 
   List<ComicCardData> _collectComicCards(
@@ -818,24 +756,14 @@ class SiteHtmlPageParser {
       secondaryText: _queryText(container, '.update span'),
       coverUrl: _imageUrl(uri, _querySelector(container, 'img')),
       href: href,
-      authorLinks: _querySelectorAll(container, 'a[href*="/author/"]')
-          .map((dom.Element author) {
-            return LinkAction(
-              label: _text(author),
-              href: _linkUrl(uri, author),
-            );
-          })
-          .where((LinkAction author) {
-            return author.label.isNotEmpty && author.href.isNotEmpty;
-          })
-          .toList(growable: false),
+      authorLinks: _collectLinks(
+        uri,
+        _querySelectorAll(container, 'a[href*="/author/"]'),
+      ),
     );
   }
 
-  List<ComicCardData> _discoverItemsFromInlineList(
-    Uri uri,
-    dom.Document document,
-  ) {
+  List<ComicCardData> _discoverItemsFromInlineList(dom.Document document) {
     final String rawList = _attr(
       _querySelector(document, '.exemptComicList .exemptComic-box'),
       'list',

@@ -55,8 +55,6 @@ class AppNavigationState {
 }
 
 class AppWebViewState {
-  bool isFailingOver = false;
-  int consecutiveFrameFailures = 0;
   bool isPrimaryWebViewAttached = false;
   bool isDownloadWebViewAttached = false;
   int downloadActiveLoadId = 0;
@@ -64,6 +62,9 @@ class AppWebViewState {
 }
 
 class AppLibraryState {
+  int viewedCatalogRevision = 0;
+  int collectionRefreshRequest = 0;
+
   final ValueNotifier<List<CachedComicLibraryEntry>> cachedComicsNotifier =
       ValueNotifier<List<CachedComicLibraryEntry>>(
         const <CachedComicLibraryEntry>[],
@@ -88,15 +89,15 @@ class AppLibraryState {
   }
 }
 
+enum ShellAction { hostSettings, checkUpdates, collection }
+
 class AppShellState {
   final String bootId = DateTime.now().microsecondsSinceEpoch.toString();
   bool bootstrapReady = false;
   Future<void>? bootstrapTask;
-  Future<void>? backgroundHostRefreshTask;
+  final Set<ShellAction> busyActions = {};
   DownloadPreferences? lastDownloadPrefs;
-  bool isUpdatingHostSettings = false;
-  bool isCheckingForUpdates = false;
-  bool isUpdatingCollection = false;
+  bool isFailingOver = false;
   bool isReaderExitTransitionActive = false;
   DateTime? backToExitPromptedAt;
   String? readerShortcutFocusRouteKey;

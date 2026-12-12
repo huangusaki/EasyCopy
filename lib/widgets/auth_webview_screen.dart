@@ -1,14 +1,6 @@
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:reader/services/site_session.dart';
+import 'package:reader/widgets/auth_webview_common.dart';
 import 'package:webview_flutter/webview_flutter.dart';
-
-class AuthSessionResult {
-  const AuthSessionResult({required this.cookies});
-
-  final Map<String, String> cookies;
-}
 
 class AuthWebViewScreen extends StatefulWidget {
   const AuthWebViewScreen({
@@ -27,7 +19,6 @@ class AuthWebViewScreen extends StatefulWidget {
 class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
   late final WebViewController _controller;
   bool _isLoading = true;
-  bool _completed = false;
 
   @override
   void initState() {
@@ -52,47 +43,14 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
             setState(() {
               _isLoading = false;
             });
-            await _captureCookiesIfLoggedIn();
+            await captureWebViewLogin(
+              context,
+              _controller.runJavaScriptReturningResult,
+            );
           },
         ),
       )
       ..loadRequest(widget.loginUri);
-  }
-
-  Future<void> _captureCookiesIfLoggedIn() async {
-    if (_completed) {
-      return;
-    }
-    try {
-      final Object rawCookies = await _controller.runJavaScriptReturningResult(
-        'document.cookie',
-      );
-      final String cookieHeader = _normalizeJavaScriptString(rawCookies);
-      if (!cookieHeader.contains('token=')) {
-        return;
-      }
-      final Map<String, String> cookies = SiteSession.parseCookieHeader(
-        cookieHeader,
-      );
-      if ((cookies['token'] ?? '').isEmpty || !mounted) {
-        return;
-      }
-      _completed = true;
-      Navigator.of(context).pop(AuthSessionResult(cookies: cookies));
-    } catch (_) {
-      // Ignore transient login page script errors.
-    }
-  }
-
-  String _normalizeJavaScriptString(Object value) {
-    if (value is String) {
-      final String trimmed = value.trim();
-      if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-        return jsonDecode(trimmed) as String;
-      }
-      return trimmed;
-    }
-    return value.toString();
   }
 
   @override
@@ -112,13 +70,7 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
       body: Stack(
         children: <Widget>[
           Positioned.fill(child: WebViewWidget(controller: _controller)),
-          if (_isLoading)
-            const Positioned.fill(
-              child: ColoredBox(
-                color: Color(0x1AFFFFFF),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-            ),
+          if (_isLoading) webViewLoginProgress,
         ],
       ),
     );

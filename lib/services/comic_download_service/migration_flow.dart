@@ -1,5 +1,11 @@
 part of '../comic_download_service.dart';
 
+typedef _MigrationTransfer = ({
+  _ResolvedStorageRoot source,
+  _ResolvedStorageRoot target,
+  _MigrationProgressController progress,
+});
+
 extension DownloadMigrationOps on ComicDownloadService {
   Future<void> verifyMigrationSource(DownloadPreferences preferences) async {
     try {
@@ -38,13 +44,11 @@ extension DownloadMigrationOps on ComicDownloadService {
     );
   }
 
-  Future<List<String>> _transferCache({
-    required DownloadPreferences from,
-    required DownloadPreferences to,
-    List<String>? relativePaths,
-    bool verifyOnly = false,
+  Future<_MigrationTransfer?> _prepareMigration(
+    DownloadPreferences from,
+    DownloadPreferences to,
     MigrationProgressCallback? onProgress,
-  }) async {
+  ) async {
     final DownloadStorageState fromState = await resolveStorageState(
       preferences: from,
       verifyWritable: false,
@@ -53,30 +57,43 @@ extension DownloadMigrationOps on ComicDownloadService {
       preferences: to,
       verifyWritable: true,
     );
-    _checkMigrationTarget(toState);
-    if (_sameStorageLocation(fromState, toState)) return const <String>[];
-    _checkMigrationOverlap(fromState, toState);
+    if (!toState.isReady) {
+      throw FileSystemException(
+        toState.errorMessage.isEmpty ? '目标缓存目录不可用。' : toState.errorMessage,
+      );
+    }
+    if (_sameStorageLocation(fromState, toState)) return null;
+    if (_storageRootsOverlap(fromState, toState)) {
+      throw const FileSystemException('目标缓存目录不能位于当前缓存目录内部，也不能包含当前缓存目录。');
+    }
     await verifyMigrationSource(from);
-    final _ResolvedStorageRoot sourceRoot = await _resolveStorageRootFromState(
-      fromState,
+    return (
+      source: await _resolveStorageRootFromState(fromState),
+      target: await _resolveStorageRootFromState(toState),
+      progress: _MigrationProgressController(
+        fromPath: fromState.displayPath,
+        toPath: toState.displayPath,
+        onProgress: onProgress,
+      ),
     );
-    final _ResolvedStorageRoot targetRoot = await _resolveStorageRootFromState(
-      toState,
-    );
+  }
+
+  Future<List<String>> _transferCache({
+    required DownloadPreferences from,
+    required DownloadPreferences to,
+    List<String>? relativePaths,
+    bool verifyOnly = false,
+    MigrationProgressCallback? onProgress,
+  }) async {
+    final migration = await _prepareMigration(from, to, onProgress);
+    if (migration == null) return const <String>[];
     final List<String> paths =
-        relativePaths ?? await _cacheFilePaths(sourceRoot);
-    final _MigrationProgressController progress = _MigrationProgressController(
-      fromPath: fromState.displayPath,
-      toPath: toState.displayPath,
-      onProgress: onProgress,
-    );
-    await progress.emitPreparing();
+        relativePaths ?? await _cacheFilePaths(migration.source);
+    await migration.progress.emitPreparing();
     await _migrateStorageContents(
-      sourceRoot,
-      targetRoot,
+      migration,
       relativePaths: paths,
       verifyOnly: verifyOnly,
-      progressController: progress,
     );
     return paths;
   }
@@ -88,67 +105,28 @@ extension DownloadMigrationOps on ComicDownloadService {
     MigrationProgressCallback? onProgress,
   }) async {
     try {
-      final DownloadStorageState fromState = await resolveStorageState(
-        preferences: from,
-        verifyWritable: false,
-      );
-      final DownloadStorageState toState = await resolveStorageState(
-        preferences: to,
-        verifyWritable: true,
-      );
-      _checkMigrationTarget(toState);
-      if (_sameStorageLocation(fromState, toState)) return '';
-      _checkMigrationOverlap(fromState, toState);
-      await verifyMigrationSource(from);
-      final _ResolvedStorageRoot sourceRoot =
-          await _resolveStorageRootFromState(fromState);
-      final _ResolvedStorageRoot targetRoot =
-          await _resolveStorageRootFromState(toState);
+      final migration = await _prepareMigration(from, to, onProgress);
+      if (migration == null) return '';
       // Recovery may follow a partially completed cleanup. Never broaden the
       // saved selection to files created after the original copy.
       final List<String> remaining = <String>[];
       for (final String path in relativePaths) {
-        if (await sourceRoot.exists(path)) remaining.add(path);
+        if (await migration.source.exists(path)) remaining.add(path);
       }
-      final _MigrationProgressController progress =
-          _MigrationProgressController(
-            fromPath: fromState.displayPath,
-            toPath: toState.displayPath,
-            onProgress: onProgress,
-          );
       await _migrateStorageContents(
-        sourceRoot,
-        targetRoot,
+        migration,
         relativePaths: remaining,
         verifyOnly: true,
-        progressController: progress,
       );
-      await progress.emitCleaning();
+      await migration.progress.emitCleaning();
       for (final String path in remaining) {
-        if (!await sourceRoot.deletePath(path)) {
+        if (!await migration.source.deletePath(path)) {
           return '部分旧缓存未能清理，原目录中的其他文件已保留。';
         }
       }
       return '';
     } catch (_) {
       return '未清理原缓存目录，请确认新目录可用后再手动处理。';
-    }
-  }
-
-  void _checkMigrationTarget(DownloadStorageState state) {
-    if (!state.isReady) {
-      throw FileSystemException(
-        state.errorMessage.isEmpty ? '目标缓存目录不可用。' : state.errorMessage,
-      );
-    }
-  }
-
-  void _checkMigrationOverlap(
-    DownloadStorageState from,
-    DownloadStorageState to,
-  ) {
-    if (_storageRootsOverlap(from, to)) {
-      throw const FileSystemException('目标缓存目录不能位于当前缓存目录内部，也不能包含当前缓存目录。');
     }
   }
 }

@@ -24,14 +24,10 @@ class AppRouteState {
     return AppConfig.isDetailCatalogUri(currentUri);
   }
 
-  bool get shouldShowSearchBar {
-    if (page is ProfilePageData ||
-        page is DetailPageData ||
-        route_utils.isProfileUri(currentUri)) {
-      return false;
-    }
-    return !isDetailRoute;
-  }
+  bool get shouldShowSearchBar =>
+      page is! ProfilePageData &&
+      !route_utils.isProfileUri(currentUri) &&
+      !isDetailRoute;
 
   bool get isPrimaryTabContent {
     if (shouldShowBackButton) {
@@ -49,26 +45,16 @@ class AppRouteState {
       !isPrimaryTabContent &&
       !isDetailRoute &&
       !isSecondaryProfileRoute &&
-      !hideSecondaryDiscoverHeader;
-
-  bool get hideSecondaryDiscoverHeader =>
-      route_utils.hideSecondaryDiscoverHeader(currentUri);
+      !isSecondaryDiscoverRoute;
 
   bool get shouldShowBackButton {
     final SitePage? currentPage = page;
-    if (isSecondaryDiscoverRoute || isSecondaryProfileRoute) {
-      return true;
-    }
-    if (currentPage is DetailPageData ||
+    return isSecondaryDiscoverRoute ||
+        isSecondaryProfileRoute ||
+        isDetailRoute ||
         currentPage is UnknownPageData ||
-        isDetailRoute) {
-      return true;
-    }
-    if ((currentPage is DiscoverPageData || currentPage == null) &&
-        currentUri.path == '/search') {
-      return true;
-    }
-    return false;
+        ((currentPage is DiscoverPageData || currentPage == null) &&
+            currentUri.path == '/search');
   }
 
   bool get isSecondaryDiscoverRoute =>

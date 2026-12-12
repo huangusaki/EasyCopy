@@ -10,29 +10,33 @@ typedef ReaderNavigationDetailLoader =
     Future<RepairCatalog?> Function(Uri uri, {required String authScope});
 
 class ReaderNavigationRepairer {
-  DetailPageData? _catalog;
-  String? _scope;
-  DateTime? _expires;
+  ({DetailPageData page, String scope, DateTime expires})? _catalog;
 
   void rememberCatalog(
     DetailPageData page,
     String authScope,
     DateTime validatedAt,
   ) {
-    _catalog = page;
-    _scope = authScope;
-    _expires = validatedAt.add(PageCachePolicy.detailPage.softTtl);
+    _catalog = (
+      page: page,
+      scope: authScope,
+      expires: validatedAt.add(PageCachePolicy.detailPage.softTtl),
+    );
+  }
+
+  DetailPageData? _cachedCatalog(String href, String scope) {
+    final catalog = _catalog;
+    if (catalog == null ||
+        catalog.scope != scope ||
+        catalog.page.uri != href ||
+        !DateTime.now().isBefore(catalog.expires)) {
+      return null;
+    }
+    return catalog.page;
   }
 
   bool hasConfirmedNavigation(ReaderPageData page, String scope) {
-    final catalog = _catalog;
-    if (catalog == null ||
-        _scope != scope ||
-        !DateTime.now().isBefore(_expires!) ||
-        catalog.uri != page.catalogHref) {
-      return false;
-    }
-    final links = catalog.adjacentTo(page.uri);
+    final links = _cachedCatalog(page.catalogHref, scope)?.adjacentTo(page.uri);
     return links != null &&
         (page.prevHref.isNotEmpty || links.prevHref.isEmpty) &&
         (page.nextHref.isNotEmpty || links.nextHref.isEmpty);
@@ -57,27 +61,22 @@ class ReaderNavigationRepairer {
     );
     if (detailUri != null) {
       try {
-        var detailPage = _catalog;
-        if (detailPage == null ||
-            _scope != authScope ||
-            !DateTime.now().isBefore(_expires!) ||
-            detailPage.uri != detailUri.toString() ||
-            detailPage.adjacentTo(page.uri) == null) {
+        var detailPage = _cachedCatalog(detailUri.toString(), authScope);
+        var links = detailPage?.adjacentTo(page.uri);
+        if (links == null) {
           final result = await loadDetailPage(detailUri, authScope: authScope);
-          detailPage = result?.page;
           if (result != null) {
-            rememberCatalog(result.page, authScope, result.validatedAt);
+            detailPage = result.page;
+            rememberCatalog(detailPage, authScope, result.validatedAt);
+            links = detailPage.adjacentTo(page.uri);
           }
         }
-        if (detailPage != null) {
-          final links = detailPage.adjacentTo(page.uri);
-          if (links != null) {
-            return page.mergeMissingNavigation(
-              prevHref: links.prevHref,
-              nextHref: links.nextHref,
-              catalogHref: detailPage.uri,
-            );
-          }
+        if (detailPage != null && links != null) {
+          return page.mergeMissingNavigation(
+            prevHref: links.prevHref,
+            nextHref: links.nextHref,
+            catalogHref: detailPage.uri,
+          );
         }
       } catch (_) {
         // 没有可用目录时，才尝试从章节页补齐链接。

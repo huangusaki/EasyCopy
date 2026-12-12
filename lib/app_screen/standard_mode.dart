@@ -53,6 +53,7 @@ extension _AppScreenStandardMode on _AppScreenState {
         body: Column(
           children: <Widget>[
             DesktopTitleBar(
+              shortcuts: _preferencesController.shortcutPreferences,
               showBackButton: _routes.shouldShowBackButton,
               onBack: () => unawaited(_handleBackNavigation()),
               isLoading: _isLoading,
@@ -144,20 +145,10 @@ extension _AppScreenStandardMode on _AppScreenState {
       return null;
     }
 
-    final ProfileCollectionSort sort =
-        _currentUri.queryParameters.containsKey('sort')
-        ? AppConfig.profileCollectionSortForUri(_currentUri)
-        : _preferencesController.profileCollectionSort;
-    final bool isLoggedIn = page is ProfilePageData
-        ? page.isLoggedIn
-        : _services.session.isAuthenticated;
-    final bool supportsAlphabetical = !isLoggedIn;
-    final ProfileCollectionSort effectiveSort = _effectiveProfileCollectionSort(
-      sort,
-    );
+    final effectiveSort = _profileSortFor(_currentUri);
     final ProfileCollectionSort nextSort = _nextProfileCollectionSort(
       effectiveSort,
-      supportsAlphabetical: supportsAlphabetical,
+      supportsAlphabetical: !_services.session.isAuthenticated,
     );
 
     final ColorScheme colorScheme = Theme.of(context).colorScheme;

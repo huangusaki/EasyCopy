@@ -1,5 +1,7 @@
 part of '../site_api_client.dart';
 
+typedef _ApiResponse = ({int statusCode, Map<String, Object?>? payload});
+
 class _SessionExpiredException extends SiteApiException {
   _SessionExpiredException() : super('登录已失效，请重新登录。');
 }
@@ -13,11 +15,12 @@ extension _SiteApiSessionRecovery on SiteApiClient {
     if (_session.generation != generation) throw _SessionChangedException();
   }
 
-  Future<({int statusCode, Map<String, Object?>? payload})>
-  _withSessionRecovery(Future<http.Response> Function() send) async {
+  Future<_ApiResponse> _withSessionRecovery(
+    Future<http.Response> Function() send,
+  ) async {
     final int generation = _session.generation;
     final String? token = _session.token;
-    Future<({int statusCode, Map<String, Object?>? payload})> fetch() async {
+    Future<_ApiResponse> fetch() async {
       final response = await send();
       return (
         statusCode: response.statusCode,
@@ -42,9 +45,7 @@ extension _SiteApiSessionRecovery on SiteApiClient {
     return retried;
   }
 
-  bool _isExpiredResponse(
-    ({int statusCode, Map<String, Object?>? payload}) response,
-  ) {
+  bool _isExpiredResponse(_ApiResponse response) {
     if (response.statusCode == 401 || response.statusCode == 403) return true;
     if (response.statusCode < 200 || response.statusCode >= 300) return false;
     final Object? code = response.payload?['code'];

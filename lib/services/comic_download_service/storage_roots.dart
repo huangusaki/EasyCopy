@@ -5,13 +5,9 @@ extension _DownloadStorageRoots on ComicDownloadService {
     DownloadStorageState storageState,
   ) async {
     if (storageState.preferences.usesDocumentTree) {
-      final String treeUri = storageState.preferences.customTreeUri.trim();
-      if (treeUri.isEmpty) {
-        throw const FileSystemException('缓存目录不可用。');
-      }
       return _DocumentTreeStorageRoot(
         bridge: _documentTreeBridge,
-        treeUri: treeUri,
+        treeUri: storageState.preferences.customTreeUri.trim(),
         rootRelativePath: storageState.preferences.usePickedDirectoryAsRoot
             ? ''
             : DownloadStorageService.downloadsDirectoryName,
@@ -54,7 +50,7 @@ extension _DownloadStorageRoots on ComicDownloadService {
   }
 
   String _normalizedComparableRoot(String value) {
-    String normalized = _normalizedPath(value);
+    String normalized = normalizeStoragePath(value);
     while (normalized.endsWith(Platform.pathSeparator)) {
       normalized = normalized.substring(0, normalized.length - 1);
     }
@@ -72,7 +68,6 @@ extension _DownloadStorageRoots on ComicDownloadService {
     required int expectedImageCount,
     required Future<bool> Function(String relativePath) validateImage,
   }) async {
-    if (manifest == null) return false;
     try {
       final files = _manifestImageFiles(manifest);
       if (files == null || files.length != expectedImageCount) return false;
@@ -104,7 +99,6 @@ extension _DownloadStorageRoots on ComicDownloadService {
     }
 
     final Map<int, String> existingFiles = <int, String>{};
-    final RegExp pattern = RegExp(r'^(\d+)\.[^.]+$');
     for (final DocumentTreeEntry entry in await root.listEntries(
       chapterDirectoryPath,
       recursive: false,
@@ -114,7 +108,9 @@ extension _DownloadStorageRoots on ComicDownloadService {
         continue;
       }
       final String fileName = entry.name;
-      final RegExpMatch? match = pattern.firstMatch(fileName);
+      final RegExpMatch? match = _numberedCacheImagePattern.firstMatch(
+        fileName,
+      );
       if (match == null) {
         continue;
       }
@@ -141,18 +137,6 @@ extension _DownloadStorageRoots on ComicDownloadService {
     return existingFiles;
   }
 
-  void _throwIfPaused(ChapterDownloadPauseChecker? shouldPause) {
-    if (shouldPause?.call() ?? false) {
-      throw const DownloadPausedException();
-    }
-  }
-
-  void _throwIfCancelled(ChapterDownloadCancelChecker? shouldCancel) {
-    if (shouldCancel?.call() ?? false) {
-      throw const DownloadCancelledException();
-    }
-  }
-
   Future<int> _copyDirInIsolate(
     Directory source,
     Directory target, {
@@ -161,12 +145,10 @@ extension _DownloadStorageRoots on ComicDownloadService {
   }) {
     return Isolate.run<int>(
       () => _copyFileSystemTreeSync(
-        _FileSystemCopyRequest(
-          sourcePath: source.path,
-          targetPath: target.path,
-          relativePaths: relativePaths,
-          verifyOnly: verifyOnly,
-        ),
+        source,
+        target,
+        relativePaths: relativePaths,
+        verifyOnly: verifyOnly,
       ),
     );
   }
@@ -245,71 +227,59 @@ extension _DownloadStorageRoots on ComicDownloadService {
   }
 
   Future<void> _migrateStorageContents(
-    _ResolvedStorageRoot sourceRoot,
-    _ResolvedStorageRoot targetRoot, {
+    _MigrationTransfer migration, {
     required List<String> relativePaths,
-    bool verifyOnly = false,
-    required _MigrationProgressController progressController,
+    required bool verifyOnly,
   }) async {
-    if (sourceRoot is _FileStorageRoot && targetRoot is _FileStorageRoot) {
-      await progressController.startMigrating();
-      final int copiedFiles = await _copyDirInIsolate(
-        sourceRoot.rootDirectory,
-        targetRoot.rootDirectory,
-        relativePaths: relativePaths,
-        verifyOnly: verifyOnly,
-      );
-      await progressController.syncMigrating(
-        completedItems: copiedFiles,
-        totalItems: copiedFiles,
-      );
-      return;
+    final progress = migration.progress;
+    await progress.startMigrating();
+    final onProgress = verifyOnly || progress.onProgress == null
+        ? null
+        : progress.syncTransfer;
+    switch ((migration.source, migration.target)) {
+      case (_FileStorageRoot source, _FileStorageRoot target):
+        final int copiedFiles = await _copyDirInIsolate(
+          source.rootDirectory,
+          target.rootDirectory,
+          relativePaths: relativePaths,
+          verifyOnly: verifyOnly,
+        );
+        await progress.syncMigrating(
+          completedItems: copiedFiles,
+          totalItems: copiedFiles,
+        );
+        return;
+      case (_FileStorageRoot source, _DocumentTreeStorageRoot target):
+        await target.bridge.importDirectoryFromPath(
+          treeUri: target.treeUri,
+          sourcePath: source.rootDirectory.path,
+          relativePath: target.rootRelativePath,
+          relativePaths: relativePaths,
+          verifyOnly: verifyOnly,
+          onProgress: onProgress,
+        );
+      case (_DocumentTreeStorageRoot source, _FileStorageRoot target):
+        await source.bridge.exportDirectoryToPath(
+          treeUri: source.treeUri,
+          destinationPath: target.rootDirectory.path,
+          relativePath: source.rootRelativePath,
+          relativePaths: relativePaths,
+          verifyOnly: verifyOnly,
+          onProgress: onProgress,
+        );
+      case (_DocumentTreeStorageRoot source, _DocumentTreeStorageRoot target):
+        await source.bridge.copyDirectoryToTree(
+          sourceTreeUri: source.treeUri,
+          targetTreeUri: target.treeUri,
+          sourceRelativePath: source.rootRelativePath,
+          targetRelativePath: target.rootRelativePath,
+          relativePaths: relativePaths,
+          verifyOnly: verifyOnly,
+          onProgress: onProgress,
+        );
     }
-    if (sourceRoot is _FileStorageRoot &&
-        targetRoot is _DocumentTreeStorageRoot) {
-      await progressController.startMigrating();
-      await targetRoot.importFromDirectory(
-        sourceRoot.rootDirectory,
-        relativePaths: relativePaths,
-        verifyOnly: verifyOnly,
-        onProgress: progressController.onProgress == null || verifyOnly
-            ? null
-            : progressController.syncTransfer,
-      );
-      await progressController.markMigratingComplete();
-      return;
-    }
-    if (sourceRoot is _DocumentTreeStorageRoot &&
-        targetRoot is _FileStorageRoot) {
-      await progressController.startMigrating();
-      await sourceRoot.exportToDirectory(
-        targetRoot.rootDirectory,
-        relativePaths: relativePaths,
-        verifyOnly: verifyOnly,
-        onProgress: progressController.onProgress == null || verifyOnly
-            ? null
-            : progressController.syncTransfer,
-      );
-      await progressController.markMigratingComplete();
-      return;
-    }
-    if (sourceRoot is _DocumentTreeStorageRoot &&
-        targetRoot is _DocumentTreeStorageRoot) {
-      await progressController.startMigrating();
-      await sourceRoot.copyToDocumentTree(
-        targetRoot,
-        relativePaths: relativePaths,
-        verifyOnly: verifyOnly,
-        onProgress: progressController.onProgress == null || verifyOnly
-            ? null
-            : progressController.syncTransfer,
-      );
-      await progressController.markMigratingComplete();
-      return;
-    }
+    await progress.markMigratingComplete();
   }
-
-  String _normalizedPath(String value) => normalizeStoragePath(value);
 }
 
 class _MigrationProgressController {
@@ -336,9 +306,7 @@ class _MigrationProgressController {
     return _emit(DownloadStorageMigrationPhase.preparing, message: '正在准备迁移缓存…');
   }
 
-  Future<void> startMigrating({int totalItems = 0}) {
-    _completedItems = 0;
-    _totalItems = totalItems;
+  Future<void> startMigrating() {
     return _emit(
       DownloadStorageMigrationPhase.migrating,
       message: _migratingMessage(),
@@ -407,7 +375,9 @@ class _MigrationProgressController {
   }
 }
 
-abstract class _ResolvedStorageRoot {
+sealed class _ResolvedStorageRoot {
+  const _ResolvedStorageRoot();
+
   Future<void> writeBytes(String relativePath, Uint8List bytes);
 
   Future<void> writeString(String relativePath, String text);
@@ -429,10 +399,22 @@ abstract class _ResolvedStorageRoot {
   List<String> buildReaderImageUrls(
     String chapterDirectoryPath,
     List<String> fileNames,
-  );
+  ) {
+    final String directory = _normalizeRelativePath(chapterDirectoryPath);
+    return fileNames
+        .map((name) => name.trim())
+        .where((name) => name.isNotEmpty)
+        .map(
+          (name) =>
+              _readerImageUrl(directory.isEmpty ? name : '$directory/$name'),
+        )
+        .toList(growable: false);
+  }
+
+  String _readerImageUrl(String relativePath);
 }
 
-class _FileStorageRoot implements _ResolvedStorageRoot {
+class _FileStorageRoot extends _ResolvedStorageRoot {
   const _FileStorageRoot(this.rootDirectory);
 
   final Directory rootDirectory;
@@ -551,27 +533,8 @@ class _FileStorageRoot implements _ResolvedStorageRoot {
   }
 
   @override
-  List<String> buildReaderImageUrls(
-    String chapterDirectoryPath,
-    List<String> fileNames,
-  ) {
-    final String normalizedChapterDirectoryPath = _normalizeRelativePath(
-      chapterDirectoryPath,
-    );
-    return fileNames
-        .map((String fileName) => fileName.trim())
-        .where((String fileName) => fileName.isNotEmpty)
-        .map(
-          (String fileName) => File(
-            _absolutePath(
-              normalizedChapterDirectoryPath.isEmpty
-                  ? fileName
-                  : '$normalizedChapterDirectoryPath/$fileName',
-            ),
-          ).uri.toString(),
-        )
-        .toList(growable: false);
-  }
+  String _readerImageUrl(String relativePath) =>
+      File(_absolutePath(relativePath)).uri.toString();
 
   String _absolutePath(String relativePath) {
     final String normalized = _normalizeRelativePath(
@@ -583,7 +546,7 @@ class _FileStorageRoot implements _ResolvedStorageRoot {
   }
 }
 
-class _DocumentTreeStorageRoot implements _ResolvedStorageRoot {
+class _DocumentTreeStorageRoot extends _ResolvedStorageRoot {
   const _DocumentTreeStorageRoot({
     required this.bridge,
     required this.treeUri,
@@ -593,55 +556,6 @@ class _DocumentTreeStorageRoot implements _ResolvedStorageRoot {
   final AndroidDocumentTreeBridge bridge;
   final String treeUri;
   final String rootRelativePath;
-
-  Future<void> importFromDirectory(
-    Directory source, {
-    required List<String> relativePaths,
-    bool verifyOnly = false,
-    DocumentTreeProgressCallback? onProgress,
-  }) {
-    return bridge.importDirectoryFromPath(
-      treeUri: treeUri,
-      sourcePath: source.path,
-      relativePath: rootRelativePath,
-      relativePaths: relativePaths,
-      verifyOnly: verifyOnly,
-      onProgress: onProgress,
-    );
-  }
-
-  Future<void> exportToDirectory(
-    Directory destination, {
-    required List<String> relativePaths,
-    bool verifyOnly = false,
-    DocumentTreeProgressCallback? onProgress,
-  }) {
-    return bridge.exportDirectoryToPath(
-      treeUri: treeUri,
-      destinationPath: destination.path,
-      relativePath: rootRelativePath,
-      relativePaths: relativePaths,
-      verifyOnly: verifyOnly,
-      onProgress: onProgress,
-    );
-  }
-
-  Future<void> copyToDocumentTree(
-    _DocumentTreeStorageRoot target, {
-    required List<String> relativePaths,
-    bool verifyOnly = false,
-    DocumentTreeProgressCallback? onProgress,
-  }) {
-    return bridge.copyDirectoryToTree(
-      sourceTreeUri: treeUri,
-      targetTreeUri: target.treeUri,
-      sourceRelativePath: rootRelativePath,
-      targetRelativePath: target.rootRelativePath,
-      relativePaths: relativePaths,
-      verifyOnly: verifyOnly,
-      onProgress: onProgress,
-    );
-  }
 
   @override
   Future<void> writeBytes(String relativePath, Uint8List bytes) {
@@ -709,27 +623,10 @@ class _DocumentTreeStorageRoot implements _ResolvedStorageRoot {
   }
 
   @override
-  List<String> buildReaderImageUrls(
-    String chapterDirectoryPath,
-    List<String> fileNames,
-  ) {
-    final String normalizedChapterDirectoryPath = _normalizeRelativePath(
-      chapterDirectoryPath,
-    );
-    return fileNames
-        .map((String fileName) => fileName.trim())
-        .where((String fileName) => fileName.isNotEmpty)
-        .map((String fileName) {
-          final String relativePath = normalizedChapterDirectoryPath.isEmpty
-              ? fileName
-              : '$normalizedChapterDirectoryPath/$fileName';
-          return buildTreeImageUri(
-            treeUri: treeUri,
-            relativePath: _resolveRelativePath(relativePath),
-          );
-        })
-        .toList(growable: false);
-  }
+  String _readerImageUrl(String relativePath) => buildTreeImageUri(
+    treeUri: treeUri,
+    relativePath: _resolveRelativePath(relativePath),
+  );
 
   String _resolveRelativePath(String relativePath) {
     final String normalized = _normalizeRelativePath(relativePath);
@@ -752,29 +649,16 @@ class _LibraryScanStats {
   int readCalls = 0;
 }
 
-class _FileSystemCopyRequest {
-  const _FileSystemCopyRequest({
-    required this.sourcePath,
-    required this.targetPath,
-    required this.relativePaths,
-    required this.verifyOnly,
-  });
-
-  final String sourcePath;
-  final String targetPath;
-  final List<String> relativePaths;
-  final bool verifyOnly;
-}
-
-int _copyFileSystemTreeSync(_FileSystemCopyRequest request) {
-  final String sourceRoot = Directory(
-    request.sourcePath,
-  ).resolveSymbolicLinksSync();
-  final String targetRoot = Directory(
-    request.targetPath,
-  ).resolveSymbolicLinksSync();
+int _copyFileSystemTreeSync(
+  Directory sourceDirectory,
+  Directory targetDirectory, {
+  required List<String> relativePaths,
+  required bool verifyOnly,
+}) {
+  final String sourceRoot = sourceDirectory.resolveSymbolicLinksSync();
+  final String targetRoot = targetDirectory.resolveSymbolicLinksSync();
   final List<(String, File, File)> files = <(String, File, File)>[];
-  for (final String relative in request.relativePaths) {
+  for (final String relative in relativePaths) {
     final File source = _migrationFile(sourceRoot, relative);
     final File target = _migrationFile(targetRoot, relative);
     if (!source.existsSync()) {
@@ -784,7 +668,7 @@ int _copyFileSystemTreeSync(_FileSystemCopyRequest request) {
       if (!_filesMatchSync(source, target)) {
         throw FileSystemException('目标目录存在不同的同名文件，未覆盖。', target.path);
       }
-    } else if (request.verifyOnly) {
+    } else if (verifyOnly) {
       throw FileSystemException('目标缓存文件不完整，保留原目录。', target.path);
     } else {
       files.add((relative, source, target));
@@ -813,7 +697,7 @@ int _copyFileSystemTreeSync(_FileSystemCopyRequest request) {
       if (temporary.existsSync()) temporary.deleteSync();
     }
   }
-  return request.relativePaths.length;
+  return relativePaths.length;
 }
 
 bool _filesMatchSync(File left, File right) {

@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:reader/config/app_config.dart';
 import 'package:reader/services/debug_trace.dart';
 import 'package:reader/services/desktop_webview_environment.dart';
+import 'package:reader/services/site_json_utils.dart';
 import 'package:reader/services/site_session.dart';
 import 'package:webview_windows/webview_windows.dart';
 
@@ -162,9 +163,7 @@ class DesktopSearchApiBridge {
     if (completer.isCompleted || message is! Map) {
       return;
     }
-    final Map<String, Object?> payload = message.map(
-      (Object? key, Object? value) => MapEntry(key.toString(), value),
-    );
+    final payload = asStringKeyMap(message);
     if (payload['kind'] != _messageKind || payload['requestId'] != requestId) {
       return;
     }
@@ -174,13 +173,14 @@ class DesktopSearchApiBridge {
       return;
     }
     final String protocol = (payload['protocol'] as String? ?? '').trim();
+    final int statusCode = (payload['statusCode'] as num?)?.toInt() ?? 0;
     DebugTrace.log('net.webview_search_response', <String, Object?>{
       'protocol': protocol,
-      'statusCode': (payload['statusCode'] as num?)?.toInt() ?? 0,
+      'statusCode': statusCode,
     });
     completer.complete((
       body: payload['body'] as String? ?? '',
-      statusCode: (payload['statusCode'] as num?)?.toInt() ?? 0,
+      statusCode: statusCode,
     ));
   }
 }

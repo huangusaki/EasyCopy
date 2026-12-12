@@ -1,8 +1,19 @@
+import 'dart:collection';
+
 import 'package:flutter/material.dart';
 import 'package:reader/models/page_models.dart';
 import 'package:reader/services/host_manager.dart';
 
-enum ProfileSubview { root, collections, history, cached, blocked }
+enum ProfileSubview {
+  root,
+  collections,
+  history,
+  cached,
+  blocked;
+
+  bool get isLocalOnly => this == cached || this == blocked;
+  bool get showsCollections => this == root || this == collections;
+}
 
 enum ProfileCollectionSort { readingTime, latestUpdate, alphabetical }
 
@@ -203,7 +214,7 @@ class AppConfig {
     } else {
       queryParameters['page'] = '$normalizedPage';
     }
-    return _replaceSortedQuery(normalizedUri, queryParameters);
+    return normalizedUri.replace(queryParameters: sortedQuery(queryParameters));
   }
 
   static Uri buildDiscoverPagerJumpUri(
@@ -229,21 +240,14 @@ class AppConfig {
     } else {
       queryParameters['offset'] = '$offset';
     }
-    return _replaceSortedQuery(normalizedUri, queryParameters);
+    return normalizedUri.replace(queryParameters: sortedQuery(queryParameters));
   }
 
   static String routeKeyForUri(Uri uri) {
-    final Map<String, String> sortedQuery = Map<String, String>.fromEntries(
-      uri.queryParameters.entries.toList()
-        ..sort((MapEntry<String, String> left, MapEntry<String, String> right) {
-          return left.key.compareTo(right.key);
-        }),
-    );
-    final Uri normalized = Uri(
+    return Uri(
       path: uri.path.isEmpty ? '/' : uri.path,
-      queryParameters: sortedQuery.isEmpty ? null : sortedQuery,
-    );
-    return normalized.toString();
+      queryParameters: sortedQuery(uri.queryParameters),
+    ).toString();
   }
 
   static String? _profileSubviewQueryValue(ProfileSubview view) {
@@ -269,20 +273,12 @@ class AppConfig {
     };
   }
 
-  static Uri _replaceSortedQuery(Uri uri, Map<String, String> queryParameters) {
-    final List<MapEntry<String, String>> sortedQuery =
-        queryParameters.entries.toList(growable: false)..sort((
-          MapEntry<String, String> left,
-          MapEntry<String, String> right,
-        ) {
-          return left.key.compareTo(right.key);
-        });
-    return uri.replace(
-      queryParameters: sortedQuery.isEmpty
-          ? null
-          : Map<String, String>.fromEntries(sortedQuery),
-    );
-  }
+  static Map<String, String>? sortedQuery(Map<String, String> query) =>
+      query.isEmpty
+      ? null
+      : query.length == 1
+      ? query
+      : SplayTreeMap.of(query);
 
   static int? _discoverPagerLimit(Uri currentUri, PagerData pager) {
     final int? currentLimit = _parsePositiveInt(

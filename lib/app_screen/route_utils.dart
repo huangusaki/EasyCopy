@@ -9,7 +9,7 @@ bool isLoginUri(Uri? uri) {
 }
 
 bool isProfileUri(Uri uri) {
-  return uri.path.startsWith('/person/home');
+  return uri.path.startsWith(AppConfig.profilePath);
 }
 
 bool isReaderChapterUri(Uri uri) {
@@ -23,14 +23,8 @@ bool isPrimaryDiscoverUri(Uri uri) {
       path.startsWith('/search');
 }
 
-bool isDiscoverUri(Uri uri) {
-  final String path = uri.path.toLowerCase();
-  return path.startsWith('/comics') ||
-      path.startsWith('/filter') ||
-      path.startsWith('/search') ||
-      path.startsWith('/recommend') ||
-      path.startsWith('/newest');
-}
+bool isDiscoverUri(Uri uri) =>
+    isPrimaryDiscoverUri(uri) || isSecondaryDiscoverRoute(uri);
 
 /// 筛选和分页属于同一页面；完整 URL 仍用于缓存与请求归属。
 String standardPageTransitionKey({
@@ -45,7 +39,8 @@ String standardPageTransitionKey({
 }
 
 bool isSecondaryDiscoverRoute(Uri uri) {
-  return isDiscoverUri(uri) && !isPrimaryDiscoverUri(uri);
+  final path = uri.path.toLowerCase();
+  return path.startsWith('/recommend') || path.startsWith('/newest');
 }
 
 bool isSecondaryProfileRoute(Uri uri) {
@@ -63,20 +58,10 @@ bool profileNeedsRefresh({
   if (view == ProfileSubview.blocked) {
     return true;
   }
-  if (!isAuthenticated ||
-      page is! ProfilePageData ||
-      view == ProfileSubview.cached) {
+  if (page is! ProfilePageData || view == ProfileSubview.cached) {
     return false;
   }
-  return page.user == null;
-}
-
-bool hideSecondaryDiscoverHeader(Uri uri) {
-  if (!isSecondaryDiscoverRoute(uri)) {
-    return false;
-  }
-  final String path = uri.path.toLowerCase();
-  return path.startsWith('/recommend') || path.startsWith('/newest');
+  return !isAuthenticated || page.user == null;
 }
 
 bool isDiscoverMoreCategoryOption(LinkAction option) {

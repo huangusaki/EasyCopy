@@ -35,15 +35,13 @@ class DesktopPageExtractor {
 
     await DesktopWebViewEnvironment.instance.ensureReady();
     final WebviewController controller = WebviewController();
-    bool initialized = false;
     final List<StreamSubscription<Object?>> subscriptions =
         <StreamSubscription<Object?>>[];
     final Completer<SitePage> completer = Completer<SitePage>();
     final int effectiveLoadId = loadId ?? DateTime.now().microsecondsSinceEpoch;
 
+    await controller.initialize();
     try {
-      await controller.initialize();
-      initialized = true;
       await controller.setUserAgent(AppConfig.desktopUserAgent);
       await controller.setPopupWindowPolicy(
         WebviewPopupWindowPolicy.sameWindow,
@@ -90,9 +88,7 @@ class DesktopPageExtractor {
       for (final StreamSubscription<Object?> subscription in subscriptions) {
         await subscription.cancel();
       }
-      if (initialized) {
-        await controller.dispose();
-      }
+      await controller.dispose();
     }
   }
 

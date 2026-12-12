@@ -234,16 +234,15 @@ class ShortcutPreferences {
     final Map<ShortcutAction, ShortcutBinding> parsed =
         <ShortcutAction, ShortcutBinding>{};
     for (final MapEntry<Object?, Object?> entry in rawOverrides.entries) {
-      final ShortcutAction? action = _actionByName(entry.key?.toString());
+      final ShortcutAction? action = _actionsByName[entry.key?.toString()];
       final Object? value = entry.value;
       if (action == null || value is! Map<Object?, Object?>) {
         continue;
       }
       final ShortcutBinding binding = ShortcutBinding.fromJson(
-        value.map(
-          (Object? key, Object? v) =>
-              MapEntry<String, Object?>(key.toString(), v),
-        ),
+        value is Map<String, Object?>
+            ? value
+            : value.map((key, item) => MapEntry(key.toString(), item)),
       );
       if (binding.isValid) {
         parsed[action] = binding;
@@ -254,17 +253,7 @@ class ShortcutPreferences {
 
   final Map<ShortcutAction, ShortcutBinding> overrides;
 
-  static ShortcutAction? _actionByName(String? name) {
-    if (name == null) {
-      return null;
-    }
-    for (final ShortcutAction action in ShortcutAction.values) {
-      if (action.name == name) {
-        return action;
-      }
-    }
-    return null;
-  }
+  static final _actionsByName = ShortcutAction.values.asNameMap();
 
   ShortcutBinding bindingFor(ShortcutAction action) =>
       overrides[action] ?? action.defaultBinding;

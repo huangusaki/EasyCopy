@@ -138,9 +138,6 @@ class AndroidDocumentTreeBridge {
         const <Object?, Object?>{};
     final String operationId =
         (rawArgs['operationId'] as String?)?.trim() ?? '';
-    if (operationId.isEmpty) {
-      return;
-    }
     final DocumentTreeProgressCallback? callback =
         _progressCallbacks[operationId];
     if (callback == null) {
@@ -204,29 +201,13 @@ class AndroidDocumentTreeBridge {
     bool verifyOnly = false,
     String relativePath = '',
     DocumentTreeProgressCallback? onProgress,
-  }) async {
-    final String? operationId = onProgress == null
-        ? null
-        : _allocateOperationId();
-    if (operationId != null) {
-      _progressCallbacks[operationId] = onProgress!;
-    }
-    try {
-      await _methodChannel
-          .invokeMethod<void>('importDirectoryFromPath', <String, Object?>{
-            'treeUri': treeUri,
-            'sourcePath': sourcePath,
-            'relativePaths': relativePaths,
-            'verifyOnly': verifyOnly,
-            'relativePath': relativePath,
-            if (operationId != null) 'operationId': operationId,
-          });
-    } finally {
-      if (operationId != null) {
-        _progressCallbacks.remove(operationId);
-      }
-    }
-  }
+  }) => _invokeTransfer('importDirectoryFromPath', onProgress, {
+    'treeUri': treeUri,
+    'sourcePath': sourcePath,
+    'relativePaths': relativePaths,
+    'verifyOnly': verifyOnly,
+    'relativePath': relativePath,
+  });
 
   Future<void> exportDirectoryToPath({
     required String treeUri,
@@ -235,29 +216,13 @@ class AndroidDocumentTreeBridge {
     bool verifyOnly = false,
     String relativePath = '',
     DocumentTreeProgressCallback? onProgress,
-  }) async {
-    final String? operationId = onProgress == null
-        ? null
-        : _allocateOperationId();
-    if (operationId != null) {
-      _progressCallbacks[operationId] = onProgress!;
-    }
-    try {
-      await _methodChannel
-          .invokeMethod<void>('exportDirectoryToPath', <String, Object?>{
-            'treeUri': treeUri,
-            'destinationPath': destinationPath,
-            'relativePaths': relativePaths,
-            'verifyOnly': verifyOnly,
-            'relativePath': relativePath,
-            if (operationId != null) 'operationId': operationId,
-          });
-    } finally {
-      if (operationId != null) {
-        _progressCallbacks.remove(operationId);
-      }
-    }
-  }
+  }) => _invokeTransfer('exportDirectoryToPath', onProgress, {
+    'treeUri': treeUri,
+    'destinationPath': destinationPath,
+    'relativePaths': relativePaths,
+    'verifyOnly': verifyOnly,
+    'relativePath': relativePath,
+  });
 
   Future<void> copyDirectoryToTree({
     required String sourceTreeUri,
@@ -267,24 +232,28 @@ class AndroidDocumentTreeBridge {
     String sourceRelativePath = '',
     String targetRelativePath = '',
     DocumentTreeProgressCallback? onProgress,
-  }) async {
-    final String? operationId = onProgress == null
-        ? null
-        : _allocateOperationId();
-    if (operationId != null) {
-      _progressCallbacks[operationId] = onProgress!;
+  }) => _invokeTransfer('copyDirectoryToTree', onProgress, {
+    'sourceTreeUri': sourceTreeUri,
+    'targetTreeUri': targetTreeUri,
+    'relativePaths': relativePaths,
+    'verifyOnly': verifyOnly,
+    'sourceRelativePath': sourceRelativePath,
+    'targetRelativePath': targetRelativePath,
+  });
+
+  Future<void> _invokeTransfer(
+    String method,
+    DocumentTreeProgressCallback? onProgress,
+    Map<String, Object?> arguments,
+  ) async {
+    String? operationId;
+    if (onProgress != null) {
+      operationId = _allocateOperationId();
+      arguments['operationId'] = operationId;
+      _progressCallbacks[operationId] = onProgress;
     }
     try {
-      await _methodChannel
-          .invokeMethod<void>('copyDirectoryToTree', <String, Object?>{
-            'sourceTreeUri': sourceTreeUri,
-            'targetTreeUri': targetTreeUri,
-            'relativePaths': relativePaths,
-            'verifyOnly': verifyOnly,
-            'sourceRelativePath': sourceRelativePath,
-            'targetRelativePath': targetRelativePath,
-            if (operationId != null) 'operationId': operationId,
-          });
+      await _methodChannel.invokeMethod<void>(method, arguments);
     } finally {
       if (operationId != null) {
         _progressCallbacks.remove(operationId);

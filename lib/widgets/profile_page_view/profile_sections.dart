@@ -287,7 +287,10 @@ class _LibraryCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Expanded(
-            child: CoverImage(imageUrl: item.coverUrl, borderRadius: 16),
+            child: ComicCardCover(
+              badge: item.badge,
+              child: CoverImage(imageUrl: item.coverUrl, borderRadius: 0),
+            ),
           ),
           const SizedBox(height: 8),
           SizedBox(

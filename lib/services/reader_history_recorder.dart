@@ -18,29 +18,13 @@ class ReaderHistoryRecorder {
 
   Future<void> recordVisit(ReaderPageData page) async {
     try {
-      final String coverUrl = resolveCoverUrl(page.catalogHref);
-
-      try {
-        await _localLibraryStore.recordHistoryFromReader(
-          LocalLibraryStore.continueReadingScope,
-          page,
-          coverUrl: coverUrl,
-        );
-      } catch (_) {
-        // 忽略继续阅读写入失败。
-      }
-
-      if (!_session.isAuthenticated) {
-        try {
-          await _localLibraryStore.recordHistoryFromReader(
-            LocalLibraryStore.guestScope,
-            page,
-            coverUrl: coverUrl,
-          );
-        } catch (_) {
-          // 忽略访客历史写入失败。
-        }
-      }
+      final coverUrl = resolveCoverUrl(page.catalogHref);
+      Future<void> record(String scope) => _localLibraryStore
+          .recordHistoryFromReader(scope, page, coverUrl: coverUrl);
+      await Future.wait([
+        record(LocalLibraryStore.continueReadingScope),
+        if (!_session.isAuthenticated) record(LocalLibraryStore.guestScope),
+      ]);
     } catch (_) {
       // 历史记录失败不影响阅读。
     }

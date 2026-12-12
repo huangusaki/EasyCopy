@@ -53,38 +53,33 @@ class ComicArchive {
     String outputDirectory, {
     void Function(int, int)? onProgress,
     bool Function()? isCancelled,
-  }) async {
-    if (onProgress == null && isCancelled == null) {
-      return _extractIsolated(path, preview, outputDirectory, null);
-    }
-    final progress = ReceivePort();
-    final subscription = _listenProgress(progress, onProgress, isCancelled);
-    try {
-      return await _extractIsolated(
-        path,
-        preview,
-        outputDirectory,
-        progress.sendPort,
-      );
-    } finally {
-      await subscription.cancel();
-      progress.close();
-    }
-  }
+  }) => _withProgress(
+    (port) => _extractIsolated(path, preview, outputDirectory, port),
+    onProgress,
+    isCancelled,
+  );
 
   static Future<void> encode(
     List<ComicArchiveChapterFiles> chapters,
     String outputPath, {
     void Function(int, int)? onProgress,
     bool Function()? isCancelled,
-  }) async {
-    if (onProgress == null && isCancelled == null) {
-      return _encodeIsolated(chapters, outputPath, null);
-    }
+  }) => _withProgress(
+    (port) => _encodeIsolated(chapters, outputPath, port),
+    onProgress,
+    isCancelled,
+  );
+
+  static Future<T> _withProgress<T>(
+    Future<T> Function(SendPort?) run,
+    void Function(int, int)? onProgress,
+    bool Function()? isCancelled,
+  ) async {
+    if (onProgress == null && isCancelled == null) return run(null);
     final progress = ReceivePort();
     final subscription = _listenProgress(progress, onProgress, isCancelled);
     try {
-      await _encodeIsolated(chapters, outputPath, progress.sendPort);
+      return await run(progress.sendPort);
     } finally {
       await subscription.cancel();
       progress.close();

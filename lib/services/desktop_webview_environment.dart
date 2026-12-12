@@ -34,16 +34,12 @@ class DesktopWebViewEnvironment {
     try {
       await ensureReady();
       final WebviewController controller = WebviewController();
-      bool initialized = false;
+      await controller.initialize();
       try {
-        await controller.initialize();
-        initialized = true;
         await controller.clearCookies();
         await controller.clearCache();
       } finally {
-        if (initialized) {
-          await controller.dispose();
-        }
+        await controller.dispose();
       }
     } on DesktopWebViewUnavailableException {
       return;

@@ -106,10 +106,10 @@ class DownloadStorageService {
         verifyWritable: verifyWritable,
       );
     }
-    final String rawBasePath = resolvedPreferences.usesCustomDirectory
+    final bool isCustom = resolvedPreferences.usesCustomDirectory;
+    final String rawBasePath = isCustom
         ? resolvedPreferences.customBasePath.trim()
         : (await _defaultBaseDirectoryProvider()).path;
-    final bool isCustom = resolvedPreferences.usesCustomDirectory;
     final bool usePickedDirectoryAsRoot =
         isCustom && resolvedPreferences.usePickedDirectoryAsRoot;
     if (rawBasePath.isEmpty) {
@@ -120,7 +120,7 @@ class DownloadStorageService {
         isCustom: isCustom,
         isDocumentTree: false,
         isWritable: false,
-        errorMessage: isCustom ? '尚未设置自定义缓存目录。' : '默认缓存目录不可用。',
+        errorMessage: '默认缓存目录不可用。',
       );
     }
 
@@ -148,16 +148,6 @@ class DownloadStorageService {
         storageIdentity: 'file:$canonicalPath',
         comparablePath: canonicalPath,
       );
-    } on FileSystemException catch (error) {
-      return DownloadStorageState(
-        preferences: resolvedPreferences,
-        basePath: baseDirectory.path,
-        rootPath: rootDirectory.path,
-        isCustom: isCustom,
-        isDocumentTree: false,
-        isWritable: false,
-        errorMessage: error.message,
-      );
     } catch (error) {
       return DownloadStorageState(
         preferences: resolvedPreferences,
@@ -166,7 +156,9 @@ class DownloadStorageService {
         isCustom: isCustom,
         isDocumentTree: false,
         isWritable: false,
-        errorMessage: error.toString(),
+        errorMessage: error is FileSystemException
+            ? error.message
+            : error.toString(),
       );
     }
   }
@@ -200,7 +192,7 @@ class DownloadStorageService {
     final String rootPath = state.rootPath.trim().isNotEmpty
         ? state.rootPath
         : state.basePath;
-    return 'file:${_normalizedPath(rootPath)}';
+    return 'file:${normalizeStoragePath(rootPath)}';
   }
 
   Future<DownloadPreferences> _loadPreferences() async {
@@ -218,22 +210,9 @@ class DownloadStorageService {
     final String treeUri = preferences.customTreeUri.trim();
     final String fallbackBasePath = preferences.displayPath;
     final bool usePickedDirectoryAsRoot = preferences.usePickedDirectoryAsRoot;
-    final String fallbackRootPath =
-        usePickedDirectoryAsRoot || fallbackBasePath.isEmpty
+    final String fallbackRootPath = usePickedDirectoryAsRoot
         ? fallbackBasePath
         : '$fallbackBasePath${Platform.pathSeparator}$downloadsDirectoryName';
-    if (treeUri.isEmpty) {
-      return DownloadStorageState(
-        preferences: preferences,
-        basePath: fallbackBasePath,
-        rootPath: fallbackRootPath,
-        isCustom: true,
-        isDocumentTree: true,
-        isWritable: false,
-        documentTreeUri: treeUri,
-        errorMessage: '尚未设置自定义缓存目录。',
-      );
-    }
 
     try {
       final DocumentTreeDirectoryResolution resolution =
@@ -302,8 +281,6 @@ class DownloadStorageService {
     }
     return await getApplicationDocumentsDirectory();
   }
-
-  String _normalizedPath(String value) => normalizeStoragePath(value);
 }
 
 /// 归一化路径用于比较，Windows 下忽略大小写。

@@ -46,11 +46,11 @@ import 'package:reader/services/download_queue_manager/retry_policy.dart';
 import 'package:reader/services/download_queue_store.dart';
 import 'package:reader/services/download_storage_service.dart';
 import 'package:reader/services/frame_jank_logger.dart';
+import 'package:reader/services/host_manager.dart';
 import 'package:reader/services/local_comic.dart';
 import 'package:reader/services/local_library_store.dart';
 import 'package:reader/services/navigation_request_guard.dart';
 import 'package:reader/services/network_diagnostics.dart';
-import 'package:reader/services/page_cache_store.dart';
 import 'package:reader/services/page_repository.dart';
 import 'package:reader/services/primary_tab_session_store.dart';
 import 'package:reader/services/rank_filter_selection.dart';
@@ -58,14 +58,15 @@ import 'package:reader/services/reader_navigation_repairer.dart';
 import 'package:reader/services/reader_platform_bridge.dart';
 import 'package:reader/services/site_api_client.dart';
 import 'package:reader/services/site_page_source.dart';
+import 'package:reader/services/site_reachability.dart';
 import 'package:reader/services/site_session.dart';
 import 'package:reader/services/standard_page_load_controller.dart';
-import 'package:reader/services/tab_activation_policy.dart';
 import 'package:reader/services/uri_keys.dart';
 import 'package:reader/services/webview_page_payload_decoder.dart';
 import 'package:reader/utils/platform_capabilities.dart';
 import 'package:reader/webview/page_extractor_script.dart';
-import 'package:reader/widgets/auth_webview_screen.dart';
+import 'package:reader/widgets/auth_webview_common.dart';
+import 'package:reader/widgets/collection_update_builder.dart';
 import 'package:reader/widgets/comic_archive_dialogs.dart';
 import 'package:reader/widgets/comic_grid.dart';
 import 'package:reader/widgets/comic_quick_preview_sheet.dart';
@@ -156,6 +157,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
     _services.blockedContentStore,
   );
   late final PageRepository _pageRepository;
+  late final SiteReachability _reachability;
   late final AppSessionController _sessionController;
   final StandardPageLoadController<SitePage> _standardPageLoadController =
       StandardPageLoadController<SitePage>();
@@ -176,6 +178,10 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     _services = widget.services ?? AppScreenServices();
+    _reachability = SiteReachability(
+      probe: _services.hostManager.checkReachability,
+      onChanged: _handleReachabilityChanged,
+    );
     FrameJankLogger.install();
     WidgetsBinding.instance.addObserver(this);
     _preferencesController =
@@ -276,6 +282,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _reachability.stop();
     WidgetsBinding.instance.removeObserver(this);
     _preferencesController.removeListener(_handlePreferencesChanged);
     _services.readerProgressStore.chapterRevision.removeListener(
@@ -305,8 +312,10 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(DisplayModeService.requestHighRefreshRate());
+      if (_shell.bootstrapReady) _reachability.start();
       return;
     }
+    if (state != AppLifecycleState.inactive) _reachability.stop();
     switch (state) {
       case AppLifecycleState.inactive:
       case AppLifecycleState.hidden:
@@ -325,13 +334,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   }
 
   void _mutateSessionState(VoidCallback mutation, {bool syncSearch = true}) {
-    if (!mounted) {
-      mutation();
-      if (syncSearch) {
-        _searchActions.syncFromCurrentUri();
-      }
-      return;
-    }
+    if (!mounted) return;
     setState(mutation);
     if (syncSearch) {
       _searchActions.syncFromCurrentUri();
@@ -343,6 +346,19 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
       return;
     }
     setState(mutation ?? () {});
+  }
+
+  Future<void> _runExclusive(
+    ShellAction action,
+    Future<void> Function() run,
+  ) async {
+    if (!mounted || !_shell.busyActions.add(action)) return;
+    setState(() {});
+    try {
+      await run();
+    } finally {
+      _setStateIfMounted(() => _shell.busyActions.remove(action));
+    }
   }
 
   AppRouteState get _routes => AppRouteState(
@@ -393,33 +409,19 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
     );
   }
 
-  void _readerStepForward() {
-    final ReaderScreenState? state = _ui.readerScreenKey.currentState;
-    if (state != null) {
-      unawaited(state.controller.stepForward());
-    }
-  }
+  void _readerStepForward() =>
+      unawaited(_ui.readerScreenKey.currentState?.controller.stepForward());
 
-  void _readerStepBackward() {
-    final ReaderScreenState? state = _ui.readerScreenKey.currentState;
-    if (state != null) {
-      unawaited(state.controller.stepBackward());
-    }
-  }
+  void _readerStepBackward() =>
+      unawaited(_ui.readerScreenKey.currentState?.controller.stepBackward());
 
-  void _readerScrollUp() {
-    final ReaderScreenState? state = _ui.readerScreenKey.currentState;
-    if (state != null) {
-      unawaited(state.controller.scrollCurrentPageUp());
-    }
-  }
+  void _readerScrollUp() => unawaited(
+    _ui.readerScreenKey.currentState?.controller.scrollCurrentPageUp(),
+  );
 
-  void _readerScrollDown() {
-    final ReaderScreenState? state = _ui.readerScreenKey.currentState;
-    if (state != null) {
-      unawaited(state.controller.scrollCurrentPageDown());
-    }
-  }
+  void _readerScrollDown() => unawaited(
+    _ui.readerScreenKey.currentState?.controller.scrollCurrentPageDown(),
+  );
 
   void _readerNextChapter() =>
       _ui.readerScreenKey.currentState?.goToNextChapter();

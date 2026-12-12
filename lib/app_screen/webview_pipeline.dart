@@ -172,10 +172,8 @@ extension _AppScreenWebviewPipeline on _AppScreenState {
               );
               return;
             }
-            unawaited(
-              _handleMainFrameFailure(
-                error.description.isEmpty ? '页面加载失败，请稍后重试。' : error.description,
-              ),
+            _failPendingPageLoad(
+              error.description.isEmpty ? '页面加载失败，请稍后重试。' : error.description,
             );
           },
         ),
@@ -271,7 +269,6 @@ extension _AppScreenWebviewPipeline on _AppScreenState {
         );
         return;
       }
-      _web.consecutiveFrameFailures = 0;
       pendingLoad.completer.complete(page);
       _standardPageLoadController.clear(pendingLoad);
       _detachPrimaryWebViewIfIdle();

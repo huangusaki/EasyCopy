@@ -122,7 +122,7 @@ class SiteApiClient {
       AppConfig.profileCollectionSortForUri(targetUri),
     );
     final int activePage = AppConfig.profilePageForUri(targetUri);
-    if (!_session.isAuthenticated || (_session.token ?? '').isEmpty) {
+    if (!_session.isAuthenticated) {
       return ProfilePageData.loggedOut(uri: targetUri.toString());
     }
 
@@ -191,7 +191,7 @@ class SiteApiClient {
   Future<ProfileUserData> loadUserInfo({bool forLogin = false}) async {
     await _session.ensureInitialized();
     final int generation = _session.generation;
-    if (!_session.isAuthenticated || (_session.token ?? '').isEmpty) {
+    if (!_session.isAuthenticated) {
       throw SiteApiException('请先登录后再操作。');
     }
     final Map<String, Object?> payload = await _getJson(
@@ -211,7 +211,7 @@ class SiteApiClient {
     required bool isCollected,
   }) async {
     await _session.ensureInitialized();
-    if (!_session.isAuthenticated || (_session.token ?? '').isEmpty) {
+    if (!_session.isAuthenticated) {
       throw SiteApiException('请先登录后再操作收藏。');
     }
 
@@ -224,14 +224,7 @@ class SiteApiClient {
       () => NetworkClient.post(
         _client,
         AppConfig.resolvePath('/api/v2/web/collect'),
-        headers: <String, String>{
-          'Authorization': 'Token ${_session.token}',
-          'Accept': 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': AppConfig.desktopUserAgent,
-          'platform': '2',
-          if (_session.cookieHeader.isNotEmpty) 'Cookie': _session.cookieHeader,
-        },
+        headers: _memberHeaders(),
         body: <String, String>{
           'comic_id': normalizedComicId,
           'is_collect': isCollected ? '1' : '0',
@@ -244,10 +237,7 @@ class SiteApiClient {
     if (payload == null) {
       throw SiteApiException('收藏接口返回格式异常。');
     }
-    final int code = (payload['code'] as num?)?.toInt() ?? response.statusCode;
-    if (code != 200) {
-      throw SiteApiException((payload['message'] as String?) ?? '收藏失败：$code');
-    }
+    _checkApiStatus(payload, response.statusCode, '收藏失败');
   }
 
   Future<ChapterCommentFeed> loadChapterComments({
@@ -255,28 +245,20 @@ class SiteApiClient {
     int limit = 40,
     int offset = 0,
   }) async {
-    final String normalizedChapterId = chapterId.trim();
-    if (normalizedChapterId.isEmpty) {
-      throw SiteApiException('章节评论信息缺失，请刷新后重试。');
-    }
+    final String normalizedChapterId = _requireChapterId(chapterId);
 
     await _session.ensureInitialized();
     final int normalizedLimit = limit.clamp(1, 120);
     final int normalizedOffset = offset < 0 ? 0 : offset;
-    final (:payload, :statusCode) = await _getChapterCommentJson(
-      '/api/v3/roasts',
-      queryParameters: <String, String>{
+    final payload = await _requestChapterComment(
+      submit: false,
+      fields: <String, String>{
         'chapter_id': normalizedChapterId,
         'limit': '$normalizedLimit',
         'offset': '$normalizedOffset',
         '_update': 'true',
       },
-      malformedMessage: '章节评论返回格式异常。',
     );
-    final int code = (payload['code'] as num?)?.toInt() ?? statusCode;
-    if (code != 200) {
-      throw SiteApiException((payload['message'] as String?) ?? '评论加载失败：$code');
-    }
 
     final Map<String, Object?> results = asStringKeyMap(payload['results']);
     final List<ChapterComment> comments = _extractList(results)
@@ -298,32 +280,24 @@ class SiteApiClient {
     required String content,
   }) async {
     await _session.ensureInitialized();
-    if (!_session.isAuthenticated || (_session.token ?? '').isEmpty) {
+    if (!_session.isAuthenticated) {
       throw SiteApiException('请先登录后再评论。');
     }
 
-    final String normalizedChapterId = chapterId.trim();
+    final String normalizedChapterId = _requireChapterId(chapterId);
     final String normalizedContent = content.trim();
-    if (normalizedChapterId.isEmpty) {
-      throw SiteApiException('章节评论信息缺失，请刷新后重试。');
-    }
     if (normalizedContent.isEmpty) {
       throw SiteApiException('请输入评论内容。');
     }
 
-    final (:payload, :statusCode) = await _postChapterCommentJson(
-      '/api/v3/member/roast',
-      body: <String, String>{
+    await _requestChapterComment(
+      submit: true,
+      fields: <String, String>{
         'chapter_id': normalizedChapterId,
         'roast': normalizedContent,
         '_update': 'true',
       },
-      malformedMessage: '评论接口返回格式异常。',
     );
-    final int code = (payload['code'] as num?)?.toInt() ?? statusCode;
-    if (code != 200) {
-      throw SiteApiException((payload['message'] as String?) ?? '评论发送失败：$code');
-    }
   }
 
   Future<DiscoverPageData> loadSearchResults({
@@ -355,38 +329,27 @@ class SiteApiClient {
         (results['count'] as num?)?.toInt() ??
         (results['total_count'] as num?)?.toInt() ??
         list.length;
-    final int totalPages = total <= 0
-        ? 1
-        : (total / _searchPageSize).ceil().clamp(1, 999999);
+    final int totalPages = (total / _searchPageSize).ceil().clamp(1, 999999);
+    String pageUri(int page) => AppConfig.buildSearchUri(
+      normalizedQuery,
+      page: page,
+      qType: normalizedQueryType,
+    ).toString();
 
     return DiscoverPageData(
       title: '搜索',
-      uri: AppConfig.buildSearchUri(
-        normalizedQuery,
-        page: normalizedPage,
-        qType: normalizedQueryType,
-      ).toString(),
+      uri: pageUri(normalizedPage),
       filters: const <FilterGroupData>[],
       items: list
-          .map((Map<String, Object?> item) => _parseSearchComic(item))
+          .map(_parseSearchComic)
           .where((ComicCardData item) => item.title.isNotEmpty)
           .toList(growable: false),
       pager: PagerData(
         currentLabel: '$normalizedPage',
         totalLabel: '共$totalPages页 · $total条',
-        prevHref: normalizedPage > 1
-            ? AppConfig.buildSearchUri(
-                normalizedQuery,
-                page: normalizedPage - 1,
-                qType: normalizedQueryType,
-              ).toString()
-            : '',
+        prevHref: normalizedPage > 1 ? pageUri(normalizedPage - 1) : '',
         nextHref: normalizedPage < totalPages
-            ? AppConfig.buildSearchUri(
-                normalizedQuery,
-                page: normalizedPage + 1,
-                qType: normalizedQueryType,
-              ).toString()
+            ? pageUri(normalizedPage + 1)
             : '',
       ),
     );
@@ -398,26 +361,14 @@ class SiteApiClient {
   }) async {
     await _session.ensureInitialized();
     final Uri baseUri = AppConfig.resolvePath(path);
-    final Uri uri = queryParameters == null || queryParameters.isEmpty
+    final Uri uri = queryParameters == null
         ? baseUri
-        : baseUri.replace(
-            queryParameters: <String, String>{
-              ...baseUri.queryParameters,
-              ...queryParameters,
-            },
-          );
+        : baseUri.replace(queryParameters: queryParameters);
     final response = await _withSessionRecovery(
       () => NetworkClient.get(
         _client,
         uri,
-        headers: <String, String>{
-          'Authorization': 'Token ${_session.token}',
-          'Accept': 'application/json',
-          'Content-Type': 'application/x-www-form-urlencoded',
-          'User-Agent': AppConfig.desktopUserAgent,
-          'platform': '2',
-          if (_session.cookieHeader.isNotEmpty) 'Cookie': _session.cookieHeader,
-        },
+        headers: _memberHeaders(),
         label: 'api.json',
       ),
     );
@@ -425,95 +376,90 @@ class SiteApiClient {
     if (payload == null) {
       throw SiteApiException('接口返回格式异常。');
     }
-    final int code = (payload['code'] as num?)?.toInt() ?? response.statusCode;
-    if (code != 200) {
-      throw SiteApiException((payload['message'] as String?) ?? '接口请求失败：$code');
-    }
+    _checkApiStatus(payload, response.statusCode, '接口请求失败');
     return payload;
   }
 
-  Future<({Map<String, Object?> payload, int statusCode})>
-  _getChapterCommentJson(
-    String path, {
-    required Map<String, String> queryParameters,
-    required String malformedMessage,
+  void _checkApiStatus(
+    Map<String, Object?> payload,
+    int statusCode,
+    String failureMessage,
+  ) {
+    final int code = (payload['code'] as num?)?.toInt() ?? statusCode;
+    if (code != 200) {
+      throw SiteApiException(
+        (payload['message'] as String?) ?? '$failureMessage：$code',
+      );
+    }
+  }
+
+  String _requireChapterId(String chapterId) {
+    final normalized = chapterId.trim();
+    if (normalized.isEmpty) {
+      throw SiteApiException('章节评论信息缺失，请刷新后重试。');
+    }
+    return normalized;
+  }
+
+  Future<Map<String, Object?>> _requestChapterComment({
+    required bool submit,
+    required Map<String, String> fields,
   }) async {
     await _session.ensureInitialized();
+    final failureMessage = submit ? '评论发送失败' : '评论加载失败';
     Object? lastError;
     for (final String host in _chapterCommentApiHosts()) {
-      final Uri uri = Uri.https(host, path, queryParameters);
+      final uri = submit
+          ? Uri.https(host, '/api/v3/member/roast')
+          : Uri.https(host, '/api/v3/roasts', fields);
+      final _ApiResponse response;
       try {
-        final response = await _withSessionRecovery(
-          () => NetworkClient.get(
+        response = await _withSessionRecovery(() {
+          if (submit) {
+            return NetworkClient.post(
+              _client,
+              uri,
+              headers: _buildRequestHeaders(
+                authorization: _session.isAuthenticated
+                    ? 'Token ${_session.token}'
+                    : null,
+                contentType: 'application/x-www-form-urlencoded',
+                includeSiteContext: true,
+              ),
+              body: fields,
+              label: 'api.comment.submit',
+            );
+          }
+          return NetworkClient.get(
             _client,
             uri,
             headers: _buildRequestHeaders(includeSiteContext: true),
             maxRetries: 0,
             label: 'api.comments',
-          ),
-        );
-        final Map<String, Object?>? payload = response.payload;
-        if (payload == null) {
-          lastError = SiteApiException(malformedMessage);
-          continue;
-        }
-        return (payload: payload, statusCode: response.statusCode);
+          );
+        });
       } on _SessionExpiredException {
         rethrow;
       } on _SessionChangedException {
         rethrow;
       } catch (error) {
+        if (submit && error is SiteApiException) rethrow;
         lastError = error;
+        continue;
       }
+      final payload = response.payload;
+      if (payload == null) {
+        lastError = SiteApiException(submit ? '评论接口返回格式异常。' : '章节评论返回格式异常。');
+        continue;
+      }
+      _checkApiStatus(payload, response.statusCode, failureMessage);
+      return payload;
     }
 
     if (lastError is SiteApiException) {
       throw lastError;
     }
-    throw SiteApiException('评论加载失败，请稍后重试。');
-  }
-
-  Future<({Map<String, Object?> payload, int statusCode})>
-  _postChapterCommentJson(
-    String path, {
-    required Object body,
-    required String malformedMessage,
-  }) async {
-    await _session.ensureInitialized();
-    Object? lastError;
-    for (final String host in _chapterCommentApiHosts()) {
-      final Uri uri = Uri.https(host, path);
-      try {
-        final response = await _withSessionRecovery(
-          () => NetworkClient.post(
-            _client,
-            uri,
-            headers: _buildRequestHeaders(
-              includeAuth: true,
-              contentType: 'application/x-www-form-urlencoded',
-              includeSiteContext: true,
-            ),
-            body: body,
-            label: 'api.comment.submit',
-          ),
-        );
-        final Map<String, Object?>? payload = response.payload;
-        if (payload == null) {
-          lastError = SiteApiException(malformedMessage);
-          continue;
-        }
-        return (payload: payload, statusCode: response.statusCode);
-      } on SiteApiException {
-        rethrow;
-      } catch (error) {
-        lastError = error;
-      }
-    }
-
-    if (lastError is SiteApiException) {
-      throw lastError;
-    }
-    throw SiteApiException('评论发送失败，请稍后重试。');
+    throw SiteApiException('$failureMessage，请稍后重试。');
   }
 
   Future<Map<String, Object?>> _getSearchJson({
@@ -564,8 +510,7 @@ class SiteApiClient {
             baseUri: baseUri,
             suffix: candidate,
             query: query,
-            offset: (page - 1) * _searchPageSize,
-            limit: _searchPageSize,
+            page: page,
             qType: qType,
           );
 
@@ -592,7 +537,7 @@ class SiteApiClient {
               queryParameters: <String, String>{'q': query, 'q_type': qType},
             ),
             headers: <String, String>{
-              ..._searchHeaders('text/html'),
+              ..._buildRequestHeaders(accept: 'text/html'),
               'Cache-Control': 'no-cache',
             },
           );
@@ -625,23 +570,22 @@ class SiteApiClient {
     required Uri baseUri,
     required String suffix,
     required String query,
-    required int offset,
-    required int limit,
+    required int page,
     required String qType,
   }) async {
     final Uri uri = baseUri.replace(
       path: '/api/kb/web/searchc$suffix/comics',
       queryParameters: <String, String>{
-        'offset': '$offset',
+        'offset': '${(page - 1) * _searchPageSize}',
         'platform': '2',
-        'limit': '$limit',
+        'limit': '$_searchPageSize',
         'q': query,
         'q_type': qType,
       },
     );
     final DesktopSearchResponse response = await load(
       uri,
-      headers: _searchHeaders('application/json'),
+      headers: _buildRequestHeaders(),
     );
     void checkStatus(int code) {
       if (code == 401 || code == 403 || code == 429 || code >= 500) {
@@ -660,8 +604,10 @@ class SiteApiClient {
     if (decoded is! Map) throw const _SearchEndpointInvalid();
     final Map<String, Object?> payload = asStringKeyMap(decoded);
     final Object? code = payload['code'];
-    if (code != null && code is! num) throw const _SearchEndpointInvalid();
-    checkStatus((code as num?)?.toInt() ?? response.statusCode);
+    if (code != null) {
+      if (code is! num) throw const _SearchEndpointInvalid();
+      checkStatus(code.toInt());
+    }
     final Map<String, Object?> results = asStringKeyMap(payload['results']);
     if (results['list'] is! List) {
       throw const _SearchEndpointInvalid();
@@ -684,13 +630,6 @@ class SiteApiClient {
       statusCode: response.statusCode,
     );
   }
-
-  Map<String, String> _searchHeaders(String accept) => <String, String>{
-    'Accept': accept,
-    'User-Agent': AppConfig.desktopUserAgent,
-    'platform': '2',
-    if (_session.cookieHeader.isNotEmpty) 'Cookie': _session.cookieHeader,
-  };
 
   Future<SiteLoginResult> _loginWithPath(
     String path, {
@@ -723,13 +662,8 @@ class SiteApiClient {
     if (decoded is! Map) {
       throw SiteApiException('登录返回格式异常。');
     }
-    final Map<String, Object?> payload = decoded.map(
-      (Object? key, Object? value) => MapEntry(key.toString(), value),
-    );
-    final int code = (payload['code'] as num?)?.toInt() ?? response.statusCode;
-    if (code != 200) {
-      throw SiteApiException((payload['message'] as String?) ?? '登录失败：$code');
-    }
+    final payload = asStringKeyMap(decoded);
+    _checkApiStatus(payload, response.statusCode, '登录失败');
 
     final Map<String, Object?> results = asStringKeyMap(payload['results']);
     final String token = pickString(results, <String>['token']);
@@ -741,15 +675,11 @@ class SiteApiClient {
       token: token,
       cookies: <String, String>{
         'token': token,
-        if (pickString(results, <String>['username']).isNotEmpty)
-          'name': pickString(results, <String>['username']),
-        if (pickString(results, <String>['user_id']).isNotEmpty)
-          'user_id': pickString(results, <String>['user_id']),
-        if (pickString(results, <String>['avatar']).isNotEmpty)
-          'avatar': pickString(results, <String>['avatar']),
-        if (pickString(results, <String>['datetime_created']).isNotEmpty)
-          'create': pickString(results, <String>['datetime_created']),
-      },
+        'name': pickString(results, const ['username']),
+        'user_id': pickString(results, const ['user_id']),
+        'avatar': pickString(results, const ['avatar']),
+        'create': pickString(results, const ['datetime_created']),
+      }..removeWhere((_, value) => value.isEmpty),
     );
   }
 
@@ -760,10 +690,19 @@ class SiteApiClient {
     ProfileCollectionSort collectionSort =
         AppConfig.defaultProfileCollectionSort,
   }) async {
+    final queryParameters = <String, String>{
+      'offset': '${(page - 1) * _profilePageSize}',
+      'limit': '$_profilePageSize',
+      if (view == ProfileSubview.collections) ...{
+        'free_type': '1',
+        'ordering': _collectionOrdering(collectionSort),
+      },
+    };
     for (final String path in paths) {
       try {
-        return await _getPagedList(
-          path,
+        final payload = await _getJson(path, queryParameters: queryParameters);
+        return _parsePagedSection(
+          asStringKeyMap(payload['results']),
           view: view,
           page: page,
           collectionSort: collectionSort,
@@ -776,37 +715,23 @@ class SiteApiClient {
         // Optional profile sections may be unavailable on a site version.
       }
     }
-    return _emptyPagedSection(
-      view: view,
-      page: page,
-      collectionSort: collectionSort,
+    return _PagedProfileSection(
+      pager: AppConfig.buildProfilePager(
+        view: view,
+        currentPage: page,
+        totalPages: 1,
+        totalItems: 0,
+        collectionSort: collectionSort,
+      ),
     );
   }
 
-  Future<_PagedProfileSection> _getPagedList(
-    String path, {
+  _PagedProfileSection _parsePagedSection(
+    Map<String, Object?> results, {
     required ProfileSubview view,
     required int page,
-    ProfileCollectionSort collectionSort =
-        AppConfig.defaultProfileCollectionSort,
-  }) async {
-    final int normalizedPage = page < 1 ? 1 : page;
-    final int offset = (normalizedPage - 1) * _profilePageSize;
-    final Map<String, String> queryParameters = <String, String>{
-      'offset': '$offset',
-      'limit': '$_profilePageSize',
-    };
-    if (view == ProfileSubview.collections) {
-      queryParameters.addAll(<String, String>{
-        'free_type': '1',
-        'ordering': _collectionOrdering(collectionSort),
-      });
-    }
-    final Map<String, Object?> payload = await _getJson(
-      path,
-      queryParameters: queryParameters,
-    );
-    final Map<String, Object?> results = asStringKeyMap(payload['results']);
+    required ProfileCollectionSort collectionSort,
+  }) {
     final List<Map<String, Object?>> items = _extractList(results);
     final int total = pickInt(results, const <String>[
       'total',
@@ -822,15 +747,12 @@ class SiteApiClient {
     final int totalPages = total <= 0
         ? 1
         : ((total + effectiveLimit - 1) / effectiveLimit).floor();
-    final int clampedPage = normalizedPage > totalPages
-        ? totalPages
-        : normalizedPage;
     return _PagedProfileSection(
       items: items,
       total: total,
       pager: AppConfig.buildProfilePager(
         view: view,
-        currentPage: clampedPage,
+        currentPage: min(page, totalPages),
         totalPages: totalPages,
         totalItems: total,
         collectionSort: collectionSort,
@@ -838,40 +760,25 @@ class SiteApiClient {
     );
   }
 
-  _PagedProfileSection _emptyPagedSection({
-    required ProfileSubview view,
-    required int page,
-    ProfileCollectionSort collectionSort =
-        AppConfig.defaultProfileCollectionSort,
-  }) {
-    final int normalizedPage = page < 1 ? 1 : page;
-    return _PagedProfileSection(
-      pager: AppConfig.buildProfilePager(
-        view: view,
-        currentPage: normalizedPage,
-        totalPages: 1,
-        totalItems: 0,
-        collectionSort: collectionSort,
-      ),
-    );
-  }
+  Map<String, String> _memberHeaders() => _buildRequestHeaders(
+    authorization: 'Token ${_session.token}',
+    contentType: 'application/x-www-form-urlencoded',
+  );
 
   Map<String, String> _buildRequestHeaders({
-    bool includeAuth = false,
+    String? authorization,
     String accept = 'application/json',
     String? contentType,
     bool includeSiteContext = false,
   }) {
-    final Uri siteBaseUri = AppConfig.baseUri;
     return <String, String>{
+      if (authorization != null) 'Authorization': authorization,
       'Accept': accept,
       if (contentType != null) 'Content-Type': contentType,
       'User-Agent': AppConfig.desktopUserAgent,
       'platform': '2',
-      if (includeSiteContext) 'Origin': siteBaseUri.origin,
-      if (includeSiteContext) 'Referer': siteBaseUri.toString(),
-      if (includeAuth && (_session.token ?? '').isNotEmpty)
-        'Authorization': 'Token ${_session.token}',
+      if (includeSiteContext) 'Origin': AppConfig.baseUri.origin,
+      if (includeSiteContext) 'Referer': AppConfig.baseUri.toString(),
       if (_session.cookieHeader.isNotEmpty) 'Cookie': _session.cookieHeader,
     };
   }
@@ -881,28 +788,18 @@ class SiteApiClient {
     final String bareHost = currentHost.startsWith('www.')
         ? currentHost.substring(4)
         : currentHost;
-    final List<String> candidates = <String>[
+    return <String>{
       if (bareHost.isNotEmpty) 'api.$bareHost',
       _chapterCommentApiHost,
       'api.copy-manga.com',
       'api.2026copy.com',
-    ];
-    final Set<String> seen = <String>{};
-    return candidates
-        .where((String host) => host.trim().isNotEmpty)
-        .where((String host) => seen.add(host))
-        .toList(growable: false);
+    }.toList(growable: false);
   }
 
   Map<String, Object?>? _tryDecodeJsonMap(http.Response response) {
     try {
       final Object? decoded = jsonDecode(utf8.decode(response.bodyBytes));
-      if (decoded is! Map) {
-        return null;
-      }
-      return decoded.map(
-        (Object? key, Object? value) => MapEntry(key.toString(), value),
-      );
+      return decoded is Map ? asStringKeyMap(decoded) : null;
     } catch (_) {
       return null;
     }
@@ -911,8 +808,7 @@ class SiteApiClient {
   String _collectionOrdering(ProfileCollectionSort sort) {
     return switch (sort) {
       ProfileCollectionSort.readingTime => '-datetime_browse',
-      ProfileCollectionSort.latestUpdate => '-datetime_updated',
-      // alphabetical 已归一为 latestUpdate，此处仅补齐 switch。
+      ProfileCollectionSort.latestUpdate ||
       ProfileCollectionSort.alphabetical => '-datetime_updated',
     };
   }
@@ -948,12 +844,13 @@ class SiteApiClient {
     if (normalized.isEmpty) {
       return null;
     }
-    final List<String> candidates = <String>{
+    final dashed = normalized.replaceAll('/', '-');
+    final candidates = <String>{
       normalized,
-      normalized.replaceAll('/', '-'),
+      dashed,
       normalized.replaceFirst(' ', 'T'),
-      normalized.replaceAll('/', '-').replaceFirst(' ', 'T'),
-    }.toList(growable: false);
+      dashed.replaceFirst(' ', 'T'),
+    };
     for (final String candidate in candidates) {
       final DateTime? parsed = DateTime.tryParse(candidate);
       if (parsed != null) {

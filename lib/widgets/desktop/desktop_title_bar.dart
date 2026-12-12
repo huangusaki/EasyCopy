@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:reader/models/shortcut_preferences.dart';
 import 'package:reader/widgets/desktop/desktop_window_controls.dart';
 import 'package:window_manager/window_manager.dart';
 
 class DesktopTitleBar extends StatelessWidget {
   const DesktopTitleBar({
+    required this.shortcuts,
     required this.showBackButton,
     required this.onBack,
     required this.isLoading,
@@ -15,6 +17,7 @@ class DesktopTitleBar extends StatelessWidget {
 
   static const double height = 52;
 
+  final ShortcutPreferences shortcuts;
   final bool showBackButton;
   final VoidCallback onBack;
   final bool isLoading;
@@ -40,6 +43,9 @@ class DesktopTitleBar extends StatelessWidget {
                     children: <Widget>[
                       const SizedBox(width: 16),
                       _AnimatedBackButton(
+                        shortcut: shortcuts
+                            .bindingFor(ShortcutAction.navigateBack)
+                            .label,
                         visible: showBackButton,
                         onBack: onBack,
                       ),
@@ -68,6 +74,9 @@ class DesktopTitleBar extends StatelessWidget {
                         const SizedBox(width: 8),
                       ],
                       _RefreshButton(
+                        shortcut: shortcuts
+                            .bindingFor(ShortcutAction.refreshPage)
+                            .label,
                         isLoading: isLoading,
                         onRefresh: onRefresh,
                       ),
@@ -116,8 +125,13 @@ class _DragToMoveSurface extends StatelessWidget {
 }
 
 class _AnimatedBackButton extends StatelessWidget {
-  const _AnimatedBackButton({required this.visible, required this.onBack});
+  const _AnimatedBackButton({
+    required this.visible,
+    required this.onBack,
+    required this.shortcut,
+  });
 
+  final String shortcut;
   final bool visible;
   final VoidCallback onBack;
 
@@ -141,7 +155,7 @@ class _AnimatedBackButton extends StatelessWidget {
                   child: DesktopTitleBarButton(
                     icon: Icons.arrow_back_rounded,
                     iconSize: 18,
-                    tooltip: '返回 (Alt+←)',
+                    tooltip: '返回 ($shortcut)',
                     foreground: colorScheme.onSurface,
                     onTap: onBack,
                   ),
@@ -154,8 +168,13 @@ class _AnimatedBackButton extends StatelessWidget {
 }
 
 class _RefreshButton extends StatefulWidget {
-  const _RefreshButton({required this.isLoading, required this.onRefresh});
+  const _RefreshButton({
+    required this.isLoading,
+    required this.onRefresh,
+    required this.shortcut,
+  });
 
+  final String shortcut;
   final bool isLoading;
   final VoidCallback onRefresh;
 
@@ -207,7 +226,7 @@ class _RefreshButtonState extends State<_RefreshButton>
     return DesktopTitleBarButton(
       icon: Icons.refresh_rounded,
       iconSize: 18,
-      tooltip: '刷新 (F5)',
+      tooltip: '刷新 (${widget.shortcut})',
       foreground: colorScheme.primary,
       onTap: widget.isLoading ? null : widget.onRefresh,
       iconBuilder: (Widget icon) {

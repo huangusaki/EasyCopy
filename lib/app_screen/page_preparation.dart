@@ -51,7 +51,7 @@ class PagePreparation {
   }
 
   Future<void> persistDetail(DetailPageData page) async {
-    if (!isCurrent) return;
+    if (!isCurrent || page.isDownloadedCatalog) return;
     try {
       await _pageRepository.writeCachedPage(page, authScope: authScope);
     } catch (_) {

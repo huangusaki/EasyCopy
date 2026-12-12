@@ -349,11 +349,7 @@ class _WallpaperSettingsSectionState extends State<_WallpaperSettingsSection> {
             if (hasImage) ...<Widget>[
               const SizedBox(width: 10),
               OutlinedButton.icon(
-                onPressed: _isPicking
-                    ? null
-                    : () {
-                        actions.clearImage();
-                      },
+                onPressed: _isPicking ? null : actions.clearImage,
                 icon: const Icon(Icons.delete_outline_rounded),
                 label: const Text('移除'),
               ),
@@ -370,15 +366,12 @@ class _WallpaperSettingsSectionState extends State<_WallpaperSettingsSection> {
               label: const Text('裁剪选区'),
             ),
           ),
-        ],
-        if (hasImage) ...<Widget>[
           const SizedBox(height: 14),
           _WallpaperSliderRow(
             icon: Icons.brightness_6_outlined,
             label: '背景亮度',
             valueLabel: '${(brightness * 100).round()}%',
             value: brightness,
-            min: 0.0,
             max: 1.0,
             divisions: 100,
             enabled: controlsEnabled,
@@ -397,7 +390,6 @@ class _WallpaperSettingsSectionState extends State<_WallpaperSettingsSection> {
             label: '模糊度',
             valueLabel: blur < 0.5 ? '关闭' : '${blur.round()}',
             value: blur,
-            min: 0.0,
             max: WallpaperPreferences.maxBlurSigma,
             divisions: WallpaperPreferences.maxBlurSigma.round(),
             enabled: controlsEnabled,
@@ -425,8 +417,6 @@ class _WallpaperSettingsSectionState extends State<_WallpaperSettingsSection> {
     } finally {
       if (mounted) {
         setState(() => _isPicking = false);
-      } else {
-        _isPicking = false;
       }
     }
   }
@@ -701,7 +691,6 @@ class _WallpaperSliderRow extends StatelessWidget {
     required this.label,
     required this.valueLabel,
     required this.value,
-    required this.min,
     required this.max,
     required this.divisions,
     required this.enabled,
@@ -713,7 +702,6 @@ class _WallpaperSliderRow extends StatelessWidget {
   final String label;
   final String valueLabel;
   final double value;
-  final double min;
   final double max;
   final int divisions;
   final bool enabled;
@@ -730,7 +718,6 @@ class _WallpaperSliderRow extends StatelessWidget {
         ? colorScheme.onSurface.withValues(alpha: 0.82)
         : disabledLabelColor;
     final Color iconColor = enabled ? colorScheme.primary : disabledLabelColor;
-    final double clampedValue = value.clamp(min, max);
     return Row(
       children: <Widget>[
         Icon(icon, size: 18, color: iconColor),
@@ -753,10 +740,9 @@ class _WallpaperSliderRow extends StatelessWidget {
               overlayShape: SliderComponentShape.noOverlay,
             ),
             child: Slider(
-              value: clampedValue,
-              min: min,
+              value: value.clamp(0.0, max),
               max: max,
-              divisions: divisions > 0 ? divisions : null,
+              divisions: divisions,
               onChanged: enabled ? onChanged : null,
               onChangeEnd: enabled ? onChangeEnd : null,
             ),

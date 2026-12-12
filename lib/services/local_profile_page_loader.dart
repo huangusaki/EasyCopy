@@ -26,9 +26,7 @@ class LocalProfilePageLoader {
       authScope: authScope,
     );
     final ProfileSubview view = AppConfig.profileSubviewForUri(uri);
-    if (!localPage.isLoggedIn ||
-        view == ProfileSubview.cached ||
-        view == ProfileSubview.blocked) {
+    if (!localPage.isLoggedIn || view.isLocalOnly) {
       return localPage;
     }
 
@@ -69,7 +67,6 @@ class LocalProfilePageLoader {
           view: view,
           currentPage: blockedPage.page,
           totalItems: blockedPage.total,
-          pageSize: 20,
         ),
       );
     }
@@ -103,13 +100,14 @@ class LocalProfilePageLoader {
       }
     }
 
-    final (List<ProfileLibraryItem> collectionsPreview, int collectionsTotal) =
-        !isLoggedIn &&
-            (view == ProfileSubview.root || view == ProfileSubview.collections)
+    final (
+      List<ProfileLibraryItem> collectionsPreview,
+      int collectionsTotal,
+    ) = !isLoggedIn && view.showsCollections
         ? await _libraryStore.readCollectionsPage(
             guestScope,
             page: view == ProfileSubview.collections ? activePage : 1,
-            pageSize: 20,
+            pageSize: _pageSize,
             sort: collectionSort,
           )
         : (const <ProfileLibraryItem>[], 0);
@@ -119,7 +117,7 @@ class LocalProfilePageLoader {
         ? await _libraryStore.readHistoryPage(
             guestScope,
             page: view == ProfileSubview.history ? activePage : 1,
-            pageSize: 20,
+            pageSize: _pageSize,
           )
         : (const <ProfileHistoryItem>[], 0);
 
@@ -135,13 +133,9 @@ class LocalProfilePageLoader {
             view: ProfileSubview.collections,
             currentPage: activePage,
             totalItems: collectionsTotal,
-            pageSize: 20,
             collectionSort: collectionSort,
           ),
           collectionsTotal: collectionsTotal,
-          history: const <ProfileHistoryItem>[],
-          historyPager: const PagerData(),
-          historyTotal: 0,
         );
       case ProfileSubview.history:
         return ProfilePageData(
@@ -149,15 +143,11 @@ class LocalProfilePageLoader {
           uri: uri.toString(),
           isLoggedIn: isLoggedIn,
           user: null,
-          collections: const <ProfileLibraryItem>[],
-          collectionsPager: const PagerData(),
-          collectionsTotal: 0,
           history: historyPreview,
           historyPager: _buildPager(
             view: ProfileSubview.history,
             currentPage: activePage,
             totalItems: historyTotal,
-            pageSize: 20,
           ),
           historyTotal: historyTotal,
         );
@@ -178,25 +168,20 @@ class LocalProfilePageLoader {
     }
   }
 
+  static const _pageSize = 20;
+
   PagerData _buildPager({
     required ProfileSubview view,
     required int currentPage,
     required int totalItems,
-    required int pageSize,
     ProfileCollectionSort collectionSort =
         AppConfig.defaultProfileCollectionSort,
   }) {
-    final int normalizedPage = currentPage < 1 ? 1 : currentPage;
-    final int normalizedTotalItems = totalItems < 0 ? 0 : totalItems;
-    final int normalizedPageSize = pageSize.clamp(1, 100);
-    final int totalPages = (normalizedTotalItems / normalizedPageSize)
-        .ceil()
-        .clamp(1, 999999);
     return AppConfig.buildProfilePager(
       view: view,
-      currentPage: normalizedPage,
-      totalPages: totalPages,
-      totalItems: normalizedTotalItems,
+      currentPage: currentPage,
+      totalPages: (totalItems / _pageSize).ceil(),
+      totalItems: totalItems,
       collectionSort: collectionSort,
     );
   }

@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:reader/services/desktop_webview_environment.dart';
-import 'package:reader/services/site_session.dart';
-import 'package:reader/widgets/auth_webview_screen.dart';
+import 'package:reader/widgets/auth_webview_common.dart';
 import 'package:reader/widgets/settings_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_windows/webview_windows.dart';
@@ -30,7 +28,6 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
       <StreamSubscription<Object?>>[];
   bool _isInitializing = false;
   bool _isLoading = true;
-  bool _completed = false;
   String _errorMessage = '';
 
   @override
@@ -72,20 +69,20 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
       );
       subscriptions.add(
         controller.loadingState.listen((LoadingState state) {
-          if (!mounted || _completed) {
+          if (!mounted) {
             return;
           }
           setState(() {
             _isLoading = state == LoadingState.loading;
           });
           if (state == LoadingState.navigationCompleted) {
-            unawaited(_captureCookiesIfLoggedIn());
+            unawaited(captureWebViewLogin(context, controller.executeScript));
           }
         }),
       );
       subscriptions.add(
         controller.onLoadError.listen((WebErrorStatus error) {
-          if (!mounted || _completed) {
+          if (!mounted) {
             return;
           }
           setState(() {
@@ -122,46 +119,6 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
         if (initialized) await controller.dispose();
       }
     }
-  }
-
-  Future<void> _captureCookiesIfLoggedIn() async {
-    if (_completed) {
-      return;
-    }
-    final WebviewController? controller = _controller;
-    if (controller == null) {
-      return;
-    }
-    try {
-      final Object? rawCookies = await controller.executeScript(
-        'document.cookie',
-      );
-      final String cookieHeader = _normalizeJavaScriptString(rawCookies);
-      if (!cookieHeader.contains('token=')) {
-        return;
-      }
-      final Map<String, String> cookies = SiteSession.parseCookieHeader(
-        cookieHeader,
-      );
-      if ((cookies['token'] ?? '').isEmpty || !mounted) {
-        return;
-      }
-      _completed = true;
-      Navigator.of(context).pop(AuthSessionResult(cookies: cookies));
-    } catch (_) {
-      return;
-    }
-  }
-
-  String _normalizeJavaScriptString(Object? value) {
-    if (value is String) {
-      final String trimmed = value.trim();
-      if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
-        return jsonDecode(trimmed) as String;
-      }
-      return trimmed;
-    }
-    return value?.toString() ?? '';
   }
 
   Future<void> _openExternalLogin() async {
@@ -228,13 +185,7 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
                 ),
               ),
             ),
-          if (_isInitializing || _isLoading)
-            const Positioned.fill(
-              child: ColoredBox(
-                color: Color(0x1AFFFFFF),
-                child: Center(child: CircularProgressIndicator()),
-              ),
-            ),
+          if (_isInitializing || _isLoading) webViewLoginProgress,
         ],
       ),
     );

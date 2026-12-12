@@ -43,15 +43,16 @@ extension ComicCacheLibraryOps on ComicDownloadService {
         final List<CachedComicLibraryEntry> indexedLibrary = indexedEntries
             .map(CachedComicLibraryEntry.fromJson)
             .toList(growable: false);
-        if (!inDatabase && indexedLibrary.isNotEmpty) {
-          if (!await _cachedChapterLocatorStore.hasEntriesForStorage(
+        if (!inDatabase &&
+            indexedLibrary.isNotEmpty &&
+            !await _cachedChapterLocatorStore.hasEntriesForStorage(
+              storageKey,
+            )) {
+          await _cachedChapterLocatorStore.writeLocators(
             storageKey,
-          )) {
-            await _replaceCachedChapterLocators(
-              storageKey: storageKey,
-              comics: indexedLibrary,
-            );
-          }
+            _locatorsFromLibrary(storageKey, indexedLibrary),
+            replace: true,
+          );
         }
         DebugTrace.log('cached_library.index_hit', <String, Object?>{
           'storageKey': storageKey,
@@ -180,20 +181,18 @@ extension ComicCacheLibraryOps on ComicDownloadService {
 
     for (final Map<String, Object?> manifest in manifests) {
       final String sourceUri = _stringValue(manifest['sourceUri']);
-      final String comicHref = _stringValue(manifest['comicUri']).isNotEmpty
-          ? _rewriteAllowedUri(_stringValue(manifest['comicUri']))
+      final String comicUri = _stringValue(manifest['comicUri']);
+      final String comicHref = comicUri.isNotEmpty
+          ? _rewriteAllowedUri(comicUri)
           : _deriveComicUri(sourceUri);
       final String comicTitle = _stringValue(manifest['comicTitle']);
       final String coverUrl = _rewriteAllowedUri(
         _stringValue(manifest['coverUrl']),
       );
-      final String chapterHref =
-          _stringValue(manifest['chapterHref']).isNotEmpty
-          ? _rewriteAllowedUri(_stringValue(manifest['chapterHref']))
-          : _rewriteAllowedUri(sourceUri);
-      final String chapterTitle =
-          _stringValue(manifest['chapterLabel']).isNotEmpty
-          ? _stringValue(manifest['chapterLabel'])
+      final String chapterHref = _stringValue(manifest['chapterHref']);
+      final String chapterLabel = _stringValue(manifest['chapterLabel']);
+      final String chapterTitle = chapterLabel.isNotEmpty
+          ? chapterLabel
           : _stringValue(manifest['chapterTitle']);
       final DateTime downloadedAt =
           DateTime.tryParse(_stringValue(manifest['downloadedAt'])) ??
@@ -209,40 +208,42 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       if (coverUrl.isNotEmpty) {
         comicCovers[key] = coverUrl;
       }
+      final String resolvedSource = _rewriteAllowedUri(sourceUri);
       grouped
           .putIfAbsent(key, () => <CachedChapterEntry>[])
           .add(
             CachedChapterEntry(
               chapterTitle: chapterTitle.isEmpty ? '未命名章节' : chapterTitle,
-              chapterHref: chapterHref,
-              sourceUri: _rewriteAllowedUri(sourceUri),
+              chapterHref: chapterHref.isEmpty
+                  ? resolvedSource
+                  : _rewriteAllowedUri(chapterHref),
+              sourceUri: resolvedSource,
               directoryPath: _stringValue(manifest['__directoryPath']),
               downloadedAt: downloadedAt,
             ),
           );
     }
 
-    final Map<String, CachedComicLibraryEntry> previousEntriesByKey =
-        <String, CachedComicLibraryEntry>{
-          for (final CachedComicLibraryEntry entry in previousEntries)
-            if (_comicKeyForUri(entry.comicHref).isNotEmpty)
-              _comicKeyForUri(entry.comicHref): entry,
-        };
+    final previousEntriesByKey = {
+      for (final entry in previousEntries)
+        _comicKeyForUri(entry.comicHref): entry,
+    };
     final compare = comicArchiveNaturalComparator();
     return grouped.entries
         .map((MapEntry<String, List<CachedChapterEntry>> entry) {
+          final String comicHref = comicHrefs[entry.key]!;
+          final bool local = isLocalComic(comicHref);
           final List<CachedChapterEntry> chapters =
               entry.value.toList(growable: false)..sort(
-                (CachedChapterEntry left, CachedChapterEntry right) =>
-                    isLocalComic(comicHrefs[entry.key] ?? '')
+                (CachedChapterEntry left, CachedChapterEntry right) => local
                     ? compare(left.chapterHref, right.chapterHref)
                     : right.downloadedAt.compareTo(left.downloadedAt),
               );
           final CachedComicLibraryEntry? previousEntry =
               previousEntriesByKey[entry.key];
           return CachedComicLibraryEntry(
-            comicTitle: comicTitles[entry.key] ?? '未命名漫画',
-            comicHref: comicHrefs[entry.key] ?? '',
+            comicTitle: comicTitles[entry.key]!,
+            comicHref: comicHref,
             coverUrl: comicCovers[entry.key] ?? '',
             chapters: chapters,
             detailSnapshot: previousEntry?.detailSnapshot,
@@ -250,11 +251,9 @@ extension ComicCacheLibraryOps on ComicDownloadService {
         })
         .toList(growable: false)
       ..sort((CachedComicLibraryEntry left, CachedComicLibraryEntry right) {
-        final DateTime leftTime =
-            left.lastDownloadedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        final DateTime rightTime =
-            right.lastDownloadedAt ?? DateTime.fromMillisecondsSinceEpoch(0);
-        return rightTime.compareTo(leftTime);
+        return right.chapters.first.downloadedAt.compareTo(
+          left.chapters.first.downloadedAt,
+        );
       });
   }
 
@@ -295,17 +294,6 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       chapterTitle: chapter.chapterTitle,
       downloadedAt: chapter.downloadedAt,
       updatedAt: DateTime.now(),
-    );
-  }
-
-  Future<void> _replaceCachedChapterLocators({
-    required String storageKey,
-    required List<CachedComicLibraryEntry> comics,
-  }) {
-    return _cachedChapterLocatorStore.writeLocators(
-      storageKey,
-      _locatorsFromLibrary(storageKey, comics),
-      replace: true,
     );
   }
 
@@ -392,15 +380,7 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       if (chapters.isEmpty) {
         continue;
       }
-      nextComics.add(
-        CachedComicLibraryEntry(
-          comicTitle: comic.comicTitle,
-          comicHref: comic.comicHref,
-          coverUrl: comic.coverUrl,
-          chapters: chapters,
-          detailSnapshot: comic.detailSnapshot,
-        ),
-      );
+      nextComics.add(comic.copyWith(chapters: chapters));
     }
     if (comics.isNotEmpty) {
       await _writeCachedLibraryIndex(

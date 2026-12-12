@@ -22,12 +22,8 @@ class ReaderPinchZoomDetector extends StatefulWidget {
 class _ReaderPinchZoomDetectorState extends State<ReaderPinchZoomDetector> {
   final Map<int, Offset> _pointers = <int, Offset>{};
   double? _initialDistance;
-  bool _isPinchActive = false;
 
   double _pointerDistance() {
-    if (_pointers.length < 2) {
-      return 0;
-    }
     final positions = _pointers.values.iterator..moveNext();
     final first = positions.current;
     positions.moveNext();
@@ -36,11 +32,10 @@ class _ReaderPinchZoomDetectorState extends State<ReaderPinchZoomDetector> {
 
   void _handlePointerDown(PointerDownEvent event) {
     _pointers[event.pointer] = event.position;
-    if (_pointers.length == 2 && !_isPinchActive) {
+    if (_pointers.length == 2 && _initialDistance == null) {
       final double distance = _pointerDistance();
       if (distance > 0) {
         _initialDistance = distance;
-        _isPinchActive = true;
         widget.onPinchStart();
       }
     }
@@ -51,31 +46,18 @@ class _ReaderPinchZoomDetectorState extends State<ReaderPinchZoomDetector> {
       return;
     }
     _pointers[event.pointer] = event.position;
-    if (_isPinchActive &&
-        _pointers.length >= 2 &&
-        _initialDistance != null &&
-        _initialDistance! > 0) {
-      final double currentDistance = _pointerDistance();
-      widget.onPinchUpdate(currentDistance / _initialDistance!);
+    final double? initial = _initialDistance;
+    if (initial != null) {
+      widget.onPinchUpdate(_pointerDistance() / initial);
     }
   }
 
-  void _endPinchIfNeeded() {
-    if (_isPinchActive && _pointers.length < 2) {
-      _isPinchActive = false;
+  void _handlePointerEnd(PointerEvent event) {
+    _pointers.remove(event.pointer);
+    if (_initialDistance != null && _pointers.length < 2) {
       _initialDistance = null;
       widget.onPinchEnd();
     }
-  }
-
-  void _handlePointerUp(PointerUpEvent event) {
-    _pointers.remove(event.pointer);
-    _endPinchIfNeeded();
-  }
-
-  void _handlePointerCancel(PointerCancelEvent event) {
-    _pointers.remove(event.pointer);
-    _endPinchIfNeeded();
   }
 
   @override
@@ -84,8 +66,8 @@ class _ReaderPinchZoomDetectorState extends State<ReaderPinchZoomDetector> {
       behavior: HitTestBehavior.translucent,
       onPointerDown: _handlePointerDown,
       onPointerMove: _handlePointerMove,
-      onPointerUp: _handlePointerUp,
-      onPointerCancel: _handlePointerCancel,
+      onPointerUp: _handlePointerEnd,
+      onPointerCancel: _handlePointerEnd,
       child: widget.child,
     );
   }

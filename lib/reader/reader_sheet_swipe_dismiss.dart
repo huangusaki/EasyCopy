@@ -31,20 +31,12 @@ class ReaderSheetSwipeDismissRegion extends StatefulWidget {
 
 class _SheetSwipeDismissState extends State<ReaderSheetSwipeDismissRegion> {
   Offset? _pointerDownPosition;
-  bool _dismissTriggered = false;
 
   bool get _isDismissAllowed => widget.canDismiss?.call() ?? true;
 
-  void _resetGesture() {
-    _pointerDownPosition = null;
-    _dismissTriggered = false;
-  }
-
   void _handlePointerMove(PointerMoveEvent event) {
     final Offset? pointerDownPosition = _pointerDownPosition;
-    if (pointerDownPosition == null || _dismissTriggered) {
-      return;
-    }
+    if (pointerDownPosition == null) return;
     // 手势中途列表滚离了顶部，就把这一整段作废：此时用户的意图是滚列表。
     // 置空 _pointerDownPosition 而不是直接 return，避免松手前又滚回顶部时
     // 拿一个很早的按下点去比距离，一下就越过阈值。
@@ -62,7 +54,7 @@ class _SheetSwipeDismissState extends State<ReaderSheetSwipeDismissRegion> {
     if (!isDominantDownwardSwipe) {
       return;
     }
-    _dismissTriggered = true;
+    _pointerDownPosition = null;
     widget.onDismiss();
   }
 
@@ -71,12 +63,11 @@ class _SheetSwipeDismissState extends State<ReaderSheetSwipeDismissRegion> {
     return Listener(
       behavior: HitTestBehavior.translucent,
       onPointerDown: (PointerDownEvent event) {
-        _dismissTriggered = false;
         _pointerDownPosition = _isDismissAllowed ? event.position : null;
       },
       onPointerMove: _handlePointerMove,
-      onPointerUp: (_) => _resetGesture(),
-      onPointerCancel: (_) => _resetGesture(),
+      onPointerUp: (_) => _pointerDownPosition = null,
+      onPointerCancel: (_) => _pointerDownPosition = null,
       child: widget.child,
     );
   }

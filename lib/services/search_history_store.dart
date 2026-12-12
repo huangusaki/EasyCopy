@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:reader/services/persistence/atomic_json_file.dart';
-import 'package:reader/services/persistence/serial_executor.dart';
 
 typedef SearchHistoryDirectoryProvider = Future<Directory> Function();
 
@@ -25,7 +24,6 @@ class SearchHistoryStore extends ChangeNotifier {
   static final SearchHistoryStore instance = SearchHistoryStore();
 
   final AtomicJsonFile<List<String>> _file;
-  final SerialExecutor _operations = SerialExecutor();
   final int maxEntries;
 
   Future<void>? _initialization;
@@ -58,17 +56,15 @@ class SearchHistoryStore extends ChangeNotifier {
     if (_items.isNotEmpty) await _replace(const []);
   }
 
-  Future<void> _replace(Iterable<String> next) {
-    final snapshot = _items = List.unmodifiable(next);
-    final pending = _operations.run(() async {
-      try {
-        await _file.write(snapshot);
-      } catch (_) {
-        // Search history remains available in memory if the disk is unavailable.
-      }
-    });
+  Future<void> _replace(Iterable<String> next) async {
+    _items = List.unmodifiable(next);
+    final pending = _file.write(_items);
     notifyListeners();
-    return pending;
+    try {
+      await pending;
+    } catch (_) {
+      // Search history remains available in memory if the disk is unavailable.
+    }
   }
 
   Future<void> _initialize() async {

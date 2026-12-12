@@ -176,7 +176,6 @@ class _ArchivePreviewDialogState extends State<_ArchivePreviewDialog> {
                 child: TextField(
                   controller: _title,
                   decoration: const InputDecoration(labelText: '漫画名称'),
-                  onChanged: (_) => setState(() {}),
                   textInputAction: TextInputAction.done,
                 ),
               ),
@@ -221,23 +220,12 @@ class _ArchivePreviewDialogState extends State<_ArchivePreviewDialog> {
         ],
       ),
     ),
-    actions: <Widget>[
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        onPressed: _title.text.trim().isEmpty
-            ? null
-            : () => Navigator.of(context).pop(
-                ComicArchivePreview(
-                  _title.text.trim(),
-                  List.unmodifiable(_chapters),
-                ),
-              ),
-        child: const Text('导入'),
-      ),
-    ],
+    actions: _archiveActions(
+      context,
+      title: _title,
+      confirmLabel: '导入',
+      result: (name) => ComicArchivePreview(name, List.unmodifiable(_chapters)),
+    ),
   );
 }
 
@@ -274,7 +262,6 @@ class _ArchiveChapterDialogState extends State<_ArchiveChapterDialog> {
           TextField(
             controller: _title,
             decoration: const InputDecoration(labelText: '章节名称'),
-            onChanged: (_) => setState(() {}),
             textInputAction: TextInputAction.done,
           ),
           const SizedBox(height: 12),
@@ -302,25 +289,35 @@ class _ArchiveChapterDialogState extends State<_ArchiveChapterDialog> {
         ],
       ),
     ),
-    actions: <Widget>[
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: const Text('取消'),
-      ),
-      FilledButton(
-        onPressed: _title.text.trim().isEmpty
-            ? null
-            : () => Navigator.of(context).pop(
-                ComicArchiveChapter(
-                  _title.text.trim(),
-                  List.unmodifiable(_entries),
-                ),
-              ),
-        child: const Text('完成'),
-      ),
-    ],
+    actions: _archiveActions(
+      context,
+      title: _title,
+      confirmLabel: '完成',
+      result: (name) => ComicArchiveChapter(name, List.unmodifiable(_entries)),
+    ),
   );
 }
+
+List<Widget> _archiveActions<T extends Object>(
+  BuildContext context, {
+  required TextEditingController title,
+  required String confirmLabel,
+  required T Function(String) result,
+}) => <Widget>[
+  TextButton(
+    onPressed: () => Navigator.of(context).pop(),
+    child: const Text('取消'),
+  ),
+  ValueListenableBuilder<TextEditingValue>(
+    valueListenable: title,
+    builder: (context, value, _) => FilledButton(
+      onPressed: value.text.trim().isEmpty
+          ? null
+          : () => Navigator.of(context).pop(result(title.text.trim())),
+      child: Text(confirmLabel),
+    ),
+  ),
+];
 
 class _ArchiveDragHandle extends StatelessWidget {
   const _ArchiveDragHandle({required this.index});

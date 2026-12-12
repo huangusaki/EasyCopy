@@ -29,17 +29,13 @@ class _CachedLibrarySectionState extends State<_CachedLibrarySection> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.isLoading && widget.comics.isEmpty) {
-      return const AppSurfaceCard(
-        title: '已缓存',
-        child: Center(child: CircularProgressIndicator()),
-      );
-    }
     final List<CachedComicLibraryEntry> comics = widget.comics;
     if (comics.isEmpty) {
       return AppSurfaceCard(
         title: '已缓存',
-        child: Text(widget.failed ? '读取缓存失败，请重新扫描' : '还没有已缓存漫画。'),
+        child: widget.isLoading
+            ? const Center(child: CircularProgressIndicator())
+            : Text(widget.failed ? '读取缓存失败，请重新扫描' : '还没有已缓存漫画。'),
       );
     }
     final bool canCollapse = comics.length > _collapsedLimit;
@@ -109,6 +105,8 @@ class _CachedLibrarySectionState extends State<_CachedLibrarySection> {
   }
 }
 
+enum _CachedMenuAction { export, delete }
+
 class _CachedComicRow extends StatelessWidget {
   const _CachedComicRow({
     required this.entry,
@@ -125,20 +123,10 @@ class _CachedComicRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    final ChineseConverter converter = ChineseConverter.instance;
-    final String comicTitle = entry.comicTitle.trim().isEmpty
-        ? '未命名漫画'
-        : entry.comicTitle;
-    final String rawLatestChapterTitle = entry.chapters.isEmpty
-        ? ''
-        : entry.chapters.first.chapterTitle;
-    final String latestChapterTitle = rawLatestChapterTitle.trim().isEmpty
-        ? '暂无章节'
-        : rawLatestChapterTitle;
     final int cachedCount = entry.cachedChapterCount;
     final int totalCount = entry.detailSnapshot?.totalChapterCount ?? 0;
     final bool hasCoverage = totalCount > 0 && totalCount >= cachedCount;
-    final bool isPartial = hasCoverage && cachedCount < totalCount;
+    final bool isPartial = cachedCount < totalCount;
     final String coverageLabel = hasCoverage
         ? '已缓存 $cachedCount / 共 $totalCount 话'
         : '$cachedCount 话已缓存';
@@ -157,14 +145,17 @@ class _CachedComicRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
                     Text(
-                      converter.convert(comicTitle),
+                      _comicTitle(entry.comicTitle),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w900),
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      converter.convert(latestChapterTitle),
+                      _chapterTitle(
+                        entry.chapters.firstOrNull?.chapterTitle ?? '',
+                        fallback: '暂无章节',
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(

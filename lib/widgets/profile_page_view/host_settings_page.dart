@@ -115,8 +115,6 @@ class _HostSettingsPageState extends State<_HostSettingsPage> {
     final Map<String, List<String>> aliasGroups = manager.candidateHostAliases;
     final Map<String, String> canonicalHostByAlias = <String, String>{
       for (final MapEntry<String, List<String>> entry in aliasGroups.entries)
-        entry.key: entry.key,
-      for (final MapEntry<String, List<String>> entry in aliasGroups.entries)
         for (final String alias in entry.value) alias: entry.key,
     };
     String canonical(String host) => canonicalHostByAlias[host] ?? host;
@@ -277,15 +275,13 @@ class _HostSettingsPageState extends State<_HostSettingsPage> {
                                 recommendedKey.isNotEmpty &&
                                 host == recommendedKey &&
                                 host != normalizedCurrentKey,
-                            enabled: !_isBusy && widget.onSelectHost != null,
-                            canDelete:
-                                !_isBusy &&
-                                widget.onDeleteHost != null &&
-                                hosts.length > 1,
-                            onTap: widget.onSelectHost == null
+                            onTap: _isBusy || widget.onSelectHost == null
                                 ? null
                                 : () => _handleSelectHost(host),
-                            onDelete: widget.onDeleteHost == null
+                            onDelete:
+                                _isBusy ||
+                                    widget.onDeleteHost == null ||
+                                    hosts.length <= 1
                                 ? null
                                 : () => _confirmDeleteHost(host),
                           ),
@@ -436,8 +432,6 @@ class _HostOptionTile extends StatelessWidget {
     required this.isCurrent,
     required this.isPinned,
     required this.isRecommended,
-    required this.enabled,
-    required this.canDelete,
     this.probe,
     this.onTap,
     this.onDelete,
@@ -449,8 +443,6 @@ class _HostOptionTile extends StatelessWidget {
   final bool isCurrent;
   final bool isPinned;
   final bool isRecommended;
-  final bool enabled;
-  final bool canDelete;
   final VoidCallback? onTap;
   final VoidCallback? onDelete;
 
@@ -470,7 +462,7 @@ class _HostOptionTile extends StatelessWidget {
         : colorScheme.error;
 
     return InkWell(
-      onTap: enabled ? onTap : null,
+      onTap: onTap,
       borderRadius: BorderRadius.circular(20),
       child: Ink(
         padding: const EdgeInsets.all(14),
@@ -538,13 +530,13 @@ class _HostOptionTile extends StatelessWidget {
               children: <Widget>[
                 IconButton(
                   tooltip: '删除',
-                  onPressed: canDelete ? onDelete : null,
+                  onPressed: onDelete,
                   icon: const Icon(Icons.delete_outline_rounded),
                 ),
                 Icon(
                   isCurrent
                       ? Icons.check_circle_rounded
-                      : enabled
+                      : onTap != null
                       ? Icons.chevron_right_rounded
                       : Icons.block_rounded,
                   color: isCurrent

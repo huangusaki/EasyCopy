@@ -2,24 +2,9 @@ part of '../app_screen.dart';
 
 /// 缓存命中后延迟刷新，避开切页高峰。
 const Duration _backgroundRevalidateDelay = Duration(milliseconds: 1200);
+const String _offlinePageMessage = '当前无网络，此页尚未缓存';
 
 extension _AppScreenPageLoadActions on _AppScreenState {
-  Future<void> _runDeferredBackgroundRefresh(
-    NavigationRequestContext requestContext,
-    Future<void> Function() refresh,
-  ) async {
-    await Future<void>.delayed(_backgroundRevalidateDelay);
-    if (!mounted || !_canCommitRequest(requestContext)) {
-      return;
-    }
-    perfLog(
-      '[load] background refresh start '
-      'route=${requestContext.routeKey}',
-    );
-    await refresh();
-    perfLog('[load] background refresh done route=${requestContext.routeKey}');
-  }
-
   void _setPendingLocation(
     Uri uri, {
     required StandardPageLoadHandle<SitePage> pendingLoad,
@@ -38,19 +23,13 @@ extension _AppScreenPageLoadActions on _AppScreenState {
   }) {
     final Uri rewrittenUri = AppConfig.rewriteToCurrentHost(uri);
     final bool preserveCurrentPage = pendingLoad.preserveCurrentPage;
-    if (!preserveCurrentPage &&
-        _canCommitRequest(pendingLoad.requestContext) &&
-        pendingLoad.targetTabIndex == _nav.selectedIndex) {
+    if (!preserveCurrentPage && _canCommitRequest(pendingLoad.requestContext)) {
       _scrollState.resetStandardScrollPosition();
     }
-    final SitePage? visiblePage = preserveCurrentPage
-        ? _tabSessionStore.currentEntry(pendingLoad.targetTabIndex).page
-        : null;
     _mutateOwnedRequestEntry(
       pendingLoad.requestContext,
       (PrimaryTabRouteEntry entry) => entry.copyWith(
         uri: rewrittenUri,
-        page: visiblePage,
         clearPage: !preserveCurrentPage,
         isLoading: true,
         clearError: true,
@@ -69,50 +48,31 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     required bool preserveVisiblePage,
   }) {
     final Uri targetUri = AppConfig.rewriteToCurrentHost(uri);
-    final int tabIndex = targetTabIndex;
     final NavigationRequestContext requestContext =
         _createNavigationRequestContext(
           targetUri,
-          targetTabIndex: tabIndex,
-
+          targetTabIndex: targetTabIndex,
           preserveVisiblePage: preserveVisiblePage,
         );
-    final bool shouldActivateTab = shouldActivateTargetTab(
-      currentSelectedIndex: _nav.selectedIndex,
-      targetTabIndex: tabIndex,
-      phase: TabActivationPhase.navigationRequest,
-    );
     final SitePage? preservedPage = preserveVisiblePage
-        ? _tabSessionStore.currentEntry(tabIndex).page
+        ? _tabSessionStore.currentEntry(targetTabIndex).page
         : null;
-    final int previousSelectedIndex = _nav.selectedIndex;
     _mutateSessionState(() {
-      if (previousSelectedIndex != tabIndex) {
+      if (_nav.selectedIndex != targetTabIndex) {
         _abandonCurrentRequest(
-          previousSelectedIndex,
-          phase: 'activate-tab-$tabIndex',
+          _nav.selectedIndex,
+          phase: 'activate-tab-$targetTabIndex',
         );
+        _setSelectedPrimaryTabIndex(targetTabIndex);
       }
       if (intent == NavigationIntent.push) {
-        _abandonCurrentRequest(tabIndex, phase: 'push-route');
-      }
-      switch (intent) {
-        case NavigationIntent.push:
-          _tabSessionStore.push(tabIndex, targetUri);
-          break;
-        case NavigationIntent.preserve:
-          _tabSessionStore.replaceCurrent(tabIndex, targetUri);
-          break;
-        case NavigationIntent.resetToRoot:
-          _tabSessionStore.resetToRoot(tabIndex);
-          _tabSessionStore.replaceCurrent(tabIndex, targetUri);
-          break;
-      }
-      if (shouldActivateTab) {
-        _setSelectedPrimaryTabIndex(tabIndex);
+        _abandonCurrentRequest(targetTabIndex, phase: 'push-route');
+        _tabSessionStore.push(targetTabIndex, targetUri);
+      } else if (intent == NavigationIntent.resetToRoot) {
+        _tabSessionStore.resetToRoot(targetTabIndex);
       }
       _tabSessionStore.updateCurrent(
-        tabIndex,
+        targetTabIndex,
         (PrimaryTabRouteEntry entry) => entry.copyWith(
           uri: targetUri,
           page: preservedPage,
@@ -126,16 +86,11 @@ extension _AppScreenPageLoadActions on _AppScreenState {
         ),
       );
     });
-    if (preserveVisiblePage &&
-        preservedPage != null &&
-        preservedPage is! ReaderPageData &&
-        tabIndex == _nav.selectedIndex) {
-      final PrimaryTabRouteEntry entry = _tabSessionStore.currentEntry(
-        tabIndex,
-      );
+    if (preservedPage != null && preservedPage is! ReaderPageData) {
+      final entry = _currentEntry;
       _scrollState.restoreStandardScrollPosition(
         entry.standardScrollOffset,
-        tabIndex: tabIndex,
+        tabIndex: targetTabIndex,
         routeKey: entry.routeKey,
       );
     }
@@ -154,11 +109,13 @@ extension _AppScreenPageLoadActions on _AppScreenState {
   void _finishTabEntryLoading(
     NavigationRequestContext request, {
     String? message,
+    bool clearPage = false,
   }) {
     _mutateOwnedRequestEntry(
       request,
       (PrimaryTabRouteEntry entry) => entry.copyWith(
         isLoading: false,
+        clearPage: clearPage,
         errorMessage: message,
         clearError: message == null,
       ),
@@ -171,6 +128,17 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     required String authScope,
     NavigationRequestContext? requestContext,
   }) async {
+    if (!mounted || _reachability.isOffline) {
+      throw const SupersededPageLoadException();
+    }
+    if (requestContext != null && !_canCommitRequest(requestContext)) {
+      // 返回同一路由的导航可能正在等待这次合并的请求。
+      final active = _pendingPageLoad;
+      if (_currentEntry.routeKey != requestContext.routeKey ||
+          (active != null && _canCommitRequest(active.requestContext))) {
+        throw const SupersededPageLoadException();
+      }
+    }
     final Uri targetUri = AppConfig.rewriteToCurrentHost(uri);
     final NavigationRequestContext loadRequestContext =
         requestContext ??
@@ -188,76 +156,56 @@ extension _AppScreenPageLoadActions on _AppScreenState {
           requestContext: loadRequestContext,
           completer: Completer<SitePage>(),
         );
-    _standardPageLoadController.begin(pendingLoad);
-    await _syncHostCookies();
-    if (!_standardPageLoadController.isCurrent(pendingLoad)) {
-      _detachPrimaryWebViewIfIdle();
-      throw const SupersededPageLoadException();
-    }
-    if (!PlatformCapabilities.usesMobileWebView) {
-      unawaited(
-        _loadStandardPageWithDesktopExtractor(
-          pendingLoad: pendingLoad,
-          targetUri: targetUri,
-        ),
-      );
-      return pendingLoad.completer.future.timeout(
-        const Duration(seconds: 30),
-        onTimeout: () {
+    final result = pendingLoad.completer.future
+        .timeout(
+          const Duration(seconds: 30),
+          onTimeout: () => throw TimeoutException('页面解析超时'),
+        )
+        .whenComplete(() {
+          if (!_standardPageLoadController.isCurrent(pendingLoad)) return;
           _standardPageLoadController.clear(pendingLoad);
-          throw TimeoutException('页面解析超时');
-        },
-      );
-    }
-    await _ensurePrimaryWebViewAttached();
-    try {
-      await _primaryWebViewController.loadRequest(targetUri);
-    } catch (_) {
-      _failPendingPageLoad('页面加载失败，请稍后重试。');
-      rethrow;
-    }
-    return pendingLoad.completer.future.timeout(
-      const Duration(seconds: 30),
-      onTimeout: () {
-        _standardPageLoadController.clear(pendingLoad);
-        _detachPrimaryWebViewIfIdle();
-        throw TimeoutException('页面解析超时');
-      },
-    );
+          _detachPrimaryWebViewIfIdle();
+        });
+    _standardPageLoadController.begin(pendingLoad);
+    unawaited(_dispatchStandardPageLoad(pendingLoad));
+    return result;
   }
 
-  Future<void> _loadStandardPageWithDesktopExtractor({
-    required StandardPageLoadHandle<SitePage> pendingLoad,
-    required Uri targetUri,
-  }) async {
-    try {
-      final SitePage page = await _services.desktopPageLoader(
-        targetUri,
-        loadId: pendingLoad.loadId,
-      );
-      if (!_standardPageLoadController.isCurrent(pendingLoad)) {
-        if (!pendingLoad.completer.isCompleted) {
-          pendingLoad.completer.completeError(
-            const SupersededPageLoadException(),
-          );
-        }
+  Future<void> _dispatchStandardPageLoad(
+    StandardPageLoadHandle<SitePage> pendingLoad,
+  ) async {
+    void checkPendingLoad() {
+      if (mounted &&
+          !_reachability.isOffline &&
+          _standardPageLoadController.isCurrent(pendingLoad)) {
         return;
       }
-      if (!pendingLoad.completer.isCompleted) {
-        pendingLoad.completer.complete(page);
+      throw const SupersededPageLoadException();
+    }
+
+    try {
+      await _syncHostCookies();
+      checkPendingLoad();
+      if (PlatformCapabilities.usesMobileWebView) {
+        await _ensurePrimaryWebViewAttached();
+        checkPendingLoad();
+        await _primaryWebViewController.loadRequest(pendingLoad.requestedUri);
+        return;
       }
+      final page = await _services.desktopPageLoader(
+        pendingLoad.requestedUri,
+        loadId: pendingLoad.loadId,
+      );
+      checkPendingLoad();
+      pendingLoad.completer.complete(page);
     } catch (error, stackTrace) {
-      if (_standardPageLoadController.isCurrent(pendingLoad) &&
-          !pendingLoad.completer.isCompleted) {
+      if (!pendingLoad.completer.isCompleted) {
         pendingLoad.completer.completeError(error, stackTrace);
       }
-    } finally {
-      _standardPageLoadController.clear(pendingLoad);
     }
   }
 
   PagePreparation _createPagePreparation({
-    required int sessionGeneration,
     required String authScope,
     required bool Function() isRequestCurrent,
   }) {
@@ -265,7 +213,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       sessionController: _sessionController,
       pageRepository: _pageRepository,
       localLibraryStore: _services.localLibraryStore,
-      sessionGeneration: sessionGeneration,
+      sessionGeneration: _sessionController.generation,
       authScope: authScope,
       isRequestCurrent: () => mounted && isRequestCurrent(),
     );
@@ -273,39 +221,33 @@ extension _AppScreenPageLoadActions on _AppScreenState {
 
   bool _applyLoadedPage(
     SitePage page, {
-    NavigationRequestContext? requestContext,
-    int? targetTabIndex,
-    bool switchToTab = true,
+    required NavigationRequestContext requestContext,
     Uri? visibleUri,
     DateTime? validatedAt,
     bool backgroundRefresh = false,
+    bool refreshCollections = false,
   }) {
-    final SitePage resolvedPage = _pageForVisibleUri(page, visibleUri);
-    final Uri pageUri = AppConfig.rewriteToCurrentHost(
-      Uri.parse(resolvedPage.uri),
-    );
-    final int tabIndex =
-        requestContext?.targetTabIndex ??
-        targetTabIndex ??
-        tabIndexForUri(pageUri);
-    if (requestContext != null && !_canCommitRequest(requestContext)) {
+    if (!_canCommitRequest(requestContext)) {
       _recordDiscardedMutation(requestContext, phase: 'apply-page');
       return false;
     }
-    final SitePage? previousPage =
-        (switchToTab || tabIndex == _nav.selectedIndex) ? _page : null;
+    final resolvedPage = page is ProfilePageData && visibleUri != null
+        ? page.copyWith(
+            uri: AppConfig.rewriteToCurrentHost(visibleUri).toString(),
+          )
+        : page;
+    final pageUri = Uri.parse(resolvedPage.uri);
+    final tabIndex = requestContext.targetTabIndex;
+    final previousPage = _page;
     final keepsViewport =
         backgroundRefresh &&
-        tabIndex == _nav.selectedIndex &&
         previousPage != null &&
         previousPage is! ReaderPageData &&
         _currentEntry.routeKey == AppConfig.routeKeyForUri(pageUri);
     if (keepsViewport) _scrollState.persistVisiblePageState();
 
     _mutateSessionState(() {
-      if (switchToTab) {
-        _setSelectedPrimaryTabIndex(tabIndex);
-      }
+      if (refreshCollections) _library.collectionRefreshRequest++;
       _tabSessionStore.updatePage(tabIndex, resolvedPage);
       if (resolvedPage is DetailPageData) {
         _navigationRepairer.rememberCatalog(
@@ -319,14 +261,12 @@ extension _AppScreenPageLoadActions on _AppScreenState {
               previousPage is! DetailPageData ||
               previousPage.uri != resolvedPage.uri,
         );
-        if (!isLocalComic(resolvedPage.uri)) {
-          unawaited(_persistCachedDetailSnapshot(resolvedPage));
-        }
       }
-    }, syncSearch: switchToTab || tabIndex == _nav.selectedIndex);
+    });
 
-    if (tabIndex != _nav.selectedIndex) {
-      return true;
+    if (resolvedPage is DetailPageData && !resolvedPage.isDownloadedCatalog) {
+      unawaited(_persistCachedDetailSnapshot(resolvedPage));
+      unawaited(_recordViewedCatalog(resolvedPage));
     }
     if (resolvedPage is DetailPageData && !_services.session.isAuthenticated) {
       unawaited(
@@ -348,17 +288,6 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     return true;
   }
 
-  SitePage _pageForVisibleUri(SitePage page, Uri? visibleUri) {
-    if (visibleUri == null) {
-      return page;
-    }
-    final Uri normalizedVisibleUri = AppConfig.rewriteToCurrentHost(visibleUri);
-    if (page is ProfilePageData && isProfileUri(normalizedVisibleUri)) {
-      return page.copyWith(uri: normalizedVisibleUri.toString());
-    }
-    return page;
-  }
-
   void _failPendingPageLoad(String message) {
     final StandardPageLoadHandle<SitePage>? pendingLoad = _pendingPageLoad;
     if (pendingLoad == null) {
@@ -377,33 +306,34 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     bool bypassCache = false,
     bool preserveVisiblePage = false,
     bool skipPersistVisiblePageState = false,
-    bool skipIfTargetTabInactive = false,
     NavigationIntent historyMode = NavigationIntent.push,
     int? sourceTabIndex,
     int? targetTabIndexOverride,
     CachedChapterNavigationContext cachedChapterContext =
         const CachedChapterNavigationContext(),
   }) async {
+    if (!mounted || _sessionController.isLoggingOut) return;
     if (!_shell.bootstrapReady) {
       await _bootstrap(targetUri: uri);
       return;
     }
-    final int sessionGeneration = _sessionController.generation;
-    if (!_sessionController.accepts(sessionGeneration)) return;
-    if (!skipPersistVisiblePageState) {
-      _scrollState.persistVisiblePageState();
-    }
-    await _services.hostManager.ensureInitialized();
-    if (!_sessionController.accepts(sessionGeneration)) return;
-    final Uri targetUri = AppConfig.rewriteToCurrentHost(uri);
-    final int resolvedTargetTabIndex =
-        targetTabIndexOverride ??
-        resolveNavigationTabIndex(targetUri, sourceTabIndex: sourceTabIndex);
-    if (skipIfTargetTabInactive &&
-        _nav.selectedIndex != resolvedTargetTabIndex) {
+    if (isLoginUri(uri)) {
+      await _openAuthFlow();
       return;
     }
-    final PageQueryKey key = _pageQueryKeyForUri(targetUri);
+    final profile = isProfileUri(uri)
+        ? AppConfig.profileSubviewForUri(uri)
+        : null;
+    final targetUri = profile == null
+        ? AppConfig.rewriteToCurrentHost(uri)
+        : _profileUriWithSort(uri);
+    final imported = isLocalComic(targetUri.toString());
+    if (!imported && !AppConfig.isAllowedNavigationUri(targetUri)) {
+      _showNotice('已阻止跳转到站外页面');
+      return;
+    }
+    if (!skipPersistVisiblePageState) _scrollState.persistVisiblePageState();
+    final key = _pageQueryKeyForUri(targetUri);
     if (!bypassCache &&
         !preserveVisiblePage &&
         !_isLoading &&
@@ -417,234 +347,165 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       );
       return;
     }
-    if (!preserveVisiblePage) {
-      _scrollState.resetStandardScrollPosition();
-    }
-    if (isLoginUri(targetUri)) {
-      await _openAuthFlow();
-      return;
-    }
-    if (isProfileUri(targetUri)) {
-      await _loadProfilePage(
-        targetUri: targetUri,
-        forceRefresh: bypassCache,
-        historyMode: historyMode,
-        preserveVisiblePage: preserveVisiblePage,
-      );
-      return;
-    }
-    if (!isLocalComic(targetUri.toString()) &&
-        !AppConfig.isAllowedNavigationUri(targetUri)) {
-      _showNotice('已阻止跳转到站外页面');
-      return;
-    }
-    _web.consecutiveFrameFailures = 0;
-    final NavigationRequestContext requestContext = _prepareRouteEntry(
+    if (!preserveVisiblePage) _scrollState.resetStandardScrollPosition();
+    final request = _prepareRouteEntry(
       targetUri,
-      targetTabIndex: resolvedTargetTabIndex,
+      targetTabIndex:
+          targetTabIndexOverride ??
+          resolveNavigationTabIndex(targetUri, sourceTabIndex: sourceTabIndex),
       intent: historyMode,
       preserveVisiblePage: preserveVisiblePage,
     );
-    if (isLocalComic(targetUri.toString())) {
-      await _loadLocalComicPage(targetUri, requestContext: requestContext);
+    if (imported) {
+      await _loadLocalComicPage(targetUri, requestContext: request);
       return;
     }
-    final PagePreparation preparation = _createPagePreparation(
-      sessionGeneration: sessionGeneration,
+    final preparation = _createPagePreparation(
       authScope: key.authScope,
-      isRequestCurrent: () => _canCommitRequest(requestContext),
+      isRequestCurrent: () => _canCommitRequest(request),
     );
-    final bool isReaderChapterRoute = isReaderChapterUri(targetUri);
-    final bool shouldPreferFreshReaderLoad =
-        isReaderChapterRoute &&
-        _downloadQueueManager.shouldBypassCachedReaderLookup;
-    final Stopwatch? readerLoadStopwatch = isReaderChapterRoute
-        ? (Stopwatch()..start())
-        : null;
-    if (isReaderChapterRoute) {
-      DebugTrace.log('reader.load_request', <String, Object?>{
-        'bootId': _shell.bootId,
-        'uri': targetUri.toString(),
-        'bypassCache': bypassCache,
-        'historyMode': historyMode.name,
-      });
-    }
-    if (isReaderChapterRoute) {
-      if (shouldPreferFreshReaderLoad) {
-        DebugTrace.log('reader.cached_lookup_skipped', <String, Object?>{
-          'bootId': _shell.bootId,
-          'uri': targetUri.toString(),
-          'reason': 'storage_migration_active',
-        });
-      } else {
-        final bool openedFromCache = await _tryOpenCachedChapterReader(
-          targetUri,
-          requestContext: requestContext,
-          context: cachedChapterContext,
-        );
-        if (openedFromCache) {
-          DebugTrace.log('reader.load_complete', <String, Object?>{
-            'bootId': _shell.bootId,
-            'uri': targetUri.toString(),
-            'source': 'storage_cache',
-            'elapsedMs': readerLoadStopwatch?.elapsedMilliseconds,
-          });
-          return;
-        }
-      }
-      if (!preparation.isCurrent) {
-        return;
-      }
-    }
-    if (!bypassCache && !shouldPreferFreshReaderLoad) {
-      final Stopwatch cacheStopwatch = Stopwatch()..start();
-      final CachedPageHit? cachedHit = await _pageRepository.readCached(key);
-      perfLog(
-        '[load] readCached(${key.routeKey}) '
-        '${cacheStopwatch.elapsedMilliseconds}ms '
-        'hit=${cachedHit != null} memory=${cachedHit?.fromMemory ?? false}',
-      );
-      if (!preparation.isCurrent) {
-        _recordDiscardedMutation(requestContext, phase: 'cached-read');
-        return;
-      }
-      if (cachedHit != null) {
-        if (!_shouldBypassUnknownCache(targetUri, cachedHit.page)) {
-          final SitePage cachedPage = cachedHit.page;
-          final CachedChapterNavigationContext resolvedCachedContext =
-              isReaderChapterRoute
-              ? _resolvedCachedChapterContext(
-                  targetUri,
-                  context: cachedChapterContext,
-                )
-              : const CachedChapterNavigationContext();
-          final SitePage displayPage =
-              isReaderChapterRoute && cachedPage is ReaderPageData
-              ? _mergeReaderPageNavigation(cachedPage, resolvedCachedContext)
-              : cachedPage;
-          final SitePage? preparedPage = await preparation.prepare(displayPage);
-          if (preparedPage == null || !preparation.isCurrent) return;
-          _applyLoadedPage(
-            preparedPage,
-            validatedAt: cachedHit.envelope.validatedAt,
-            requestContext: requestContext,
-            switchToTab: _shouldActivateAsyncResultTab(
-              requestContext.targetTabIndex,
-            ),
-          );
-          if (isReaderChapterRoute) {
-            DebugTrace.log('reader.load_complete', <String, Object?>{
-              'bootId': _shell.bootId,
-              'uri': targetUri.toString(),
-              'source': 'page_cache',
-              'elapsedMs': readerLoadStopwatch?.elapsedMilliseconds,
-            });
-            if (preparedPage is ReaderPageData &&
-                preparedPage.imageUrls.isNotEmpty) {
-              unawaited(
-                NetworkDiagnostics.probeImageVariants(
-                  preparedPage.imageUrls.first,
-                  referer: preparedPage.uri,
-                  label: 'reader.first_image_page_cache',
-                ),
-              );
-              if (cachedPage is ReaderPageData &&
-                  _didReaderNavigationChange(cachedPage, preparedPage)) {
-                unawaited(_persistReaderPageCache(preparedPage));
-              }
-              if (preparedPage.hasMissingChapterNavigation) {
-                unawaited(
-                  _repairCachedReaderNavigation(
-                    preparedPage,
-                    targetUri: targetUri,
-                    context: resolvedCachedContext,
-                    requestContext: requestContext,
-                    persistToPageCache: true,
-                  ),
-                );
-              }
-            }
-          }
-          if (!cachedHit.envelope.isSoftExpired(DateTime.now())) {
-            return;
-          }
-          unawaited(
-            _runDeferredBackgroundRefresh(requestContext, () {
-              return _revalidateCachedPage(
-                targetUri,
-                key: key,
-                cachedEntry: cachedHit.envelope,
-                requestContext: requestContext,
-                preparation: preparation,
-              );
-            }),
-          );
-          return;
-        }
-      }
-    } else if (shouldPreferFreshReaderLoad) {
-      DebugTrace.log('reader.page_cache_skipped', <String, Object?>{
-        'bootId': _shell.bootId,
-        'uri': targetUri.toString(),
-        'reason': 'storage_migration_active',
-      });
-    }
-
-    if (!preparation.isCurrent) {
-      _recordDiscardedMutation(requestContext, phase: 'fresh-load');
-      return;
-    }
+    final isReader = isReaderChapterUri(targetUri);
+    final skipReaderCache =
+        isReader && _downloadQueueManager.shouldBypassCachedReaderLookup;
+    final chapterContext = isReader && !skipReaderCache
+        ? _resolvedCachedChapterContext(
+            targetUri,
+            context: cachedChapterContext,
+          )
+        : cachedChapterContext;
+    final localProfile =
+        profile != null &&
+        (profile.isLocalOnly || key.authScope == LocalLibraryStore.guestScope);
+    final refreshCollections =
+        bypassCache && profile != null && profile.showsCollections;
+    String? failedHost;
     try {
-      if (isReaderChapterRoute) {
-        DebugTrace.log('reader.fresh_load_start', <String, Object?>{
-          'bootId': _shell.bootId,
-          'uri': targetUri.toString(),
-        });
+      if (isReader && !skipReaderCache) {
+        final opened = await _tryOpenCachedChapterReader(
+          targetUri,
+          requestContext: request,
+          context: chapterContext,
+        );
+        if (opened || !preparation.isCurrent) return;
       }
-      final SitePage? preparedPage = await preparation.prepare(
-        _pageRepository.loadFresh(
+      if (!localProfile &&
+          !skipReaderCache &&
+          (!bypassCache || _reachability.isOffline)) {
+        final hit = await _pageRepository.readCached(key);
+        if (!preparation.isCurrent) return;
+        if (hit != null && _canShowCachedPage(targetUri, hit.page)) {
+          await _showCachedPage(
+            targetUri,
+            hit,
+            request,
+            preparation,
+            chapterContext,
+          );
+          return;
+        }
+      }
+      if (localProfile ||
+          (_reachability.isOffline && profile == ProfileSubview.root)) {
+        final page = await _services.localProfilePageLoader.loadLocalProfile(
           targetUri,
           authScope: key.authScope,
-          requestContext: requestContext,
+        );
+        _applyLoadedPage(
+          page,
+          requestContext: request,
+          refreshCollections: refreshCollections,
+        );
+        return;
+      }
+      if (_reachability.isOffline) {
+        if (AppConfig.isDetailCatalogUri(targetUri) &&
+            !_downloadQueueManager.shouldBypassCachedReaderLookup) {
+          await _loadLocalComicPage(targetUri, requestContext: request);
+        } else {
+          _finishOfflineMiss(request);
+        }
+        return;
+      }
+      final requestUri = AppConfig.rewriteToCurrentHost(targetUri);
+      failedHost = requestUri.host;
+      final page = await preparation.prepare(
+        _pageRepository.loadFresh(
+          requestUri,
+          authScope: key.authScope,
+          requestContext: request,
         ),
       );
-      if (preparedPage == null || !preparation.isCurrent) return;
-      if (isReaderChapterRoute) {
-        DebugTrace.log('reader.load_complete', <String, Object?>{
-          'bootId': _shell.bootId,
-          'uri': targetUri.toString(),
-          'source': 'fresh',
-          'pageType': preparedPage.type.name,
-          'elapsedMs': readerLoadStopwatch?.elapsedMilliseconds,
-        });
-        if (preparedPage is ReaderPageData &&
-            preparedPage.imageUrls.isNotEmpty) {
-          unawaited(
-            NetworkDiagnostics.probeImageVariants(
-              preparedPage.imageUrls.first,
-              referer: preparedPage.uri,
-              label: 'reader.first_image_fresh',
-            ),
-          );
-        }
-      }
+      if (page == null) return;
       _applyLoadedPage(
-        preparedPage,
-        requestContext: requestContext,
-        switchToTab: _shouldActivateAsyncResultTab(
-          requestContext.targetTabIndex,
-        ),
+        page,
+        requestContext: request,
+        visibleUri: profile == null ? null : targetUri,
+        refreshCollections: refreshCollections,
       );
     } catch (error) {
-      if (isReaderChapterRoute) {
-        DebugTrace.log('reader.load_failed', <String, Object?>{
-          'bootId': _shell.bootId,
-          'uri': targetUri.toString(),
-          'elapsedMs': readerLoadStopwatch?.elapsedMilliseconds,
-          'error': error.toString(),
-        });
+      await _handlePageLoadFailure(
+        error,
+        requestContext: request,
+        failedHost: failedHost,
+      );
+    }
+  }
+
+  bool _canShowCachedPage(Uri uri, SitePage page) {
+    if (isProfileUri(uri)) return page is ProfilePageData;
+    if (page is! UnknownPageData) return true;
+    return SitePageRoute.forUri(uri) == SitePageRoute.standard &&
+        !uri.path.startsWith('/person');
+  }
+
+  Future<void> _showCachedPage(
+    Uri uri,
+    CachedPageHit hit,
+    NavigationRequestContext request,
+    PagePreparation preparation,
+    CachedChapterNavigationContext chapterContext,
+  ) async {
+    final cached = hit.page;
+    final page = cached is ReaderPageData
+        ? _mergeReaderPageNavigation(cached, chapterContext)
+        : await preparation.prepare(cached);
+    if (page == null ||
+        !_applyLoadedPage(
+          page,
+          requestContext: request,
+          visibleUri: page is ProfilePageData ? uri : null,
+          validatedAt: hit.envelope.validatedAt,
+        )) {
+      return;
+    }
+    if (page is ReaderPageData &&
+        cached is ReaderPageData &&
+        page.imageUrls.isNotEmpty) {
+      if (!_reachability.isOffline) {
+        unawaited(
+          NetworkDiagnostics.probeImageVariants(
+            page.imageUrls.first,
+            referer: page.uri,
+            label: 'reader.first_image_page_cache',
+          ),
+        );
       }
-      await _handlePageLoadFailure(error, requestContext: requestContext);
+      if (_didReaderNavigationChange(cached, page)) {
+        unawaited(_persistReaderPageCache(page));
+      }
+      unawaited(
+        _repairCachedReaderNavigation(
+          page,
+          targetUri: uri,
+          context: chapterContext,
+          requestContext: request,
+          persistToPageCache: true,
+        ),
+      );
+    }
+    if (!_reachability.isOffline &&
+        hit.envelope.isSoftExpired(DateTime.now())) {
+      unawaited(_revalidateCachedPage(uri, hit, request, preparation));
     }
   }
 
@@ -652,6 +513,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     Uri uri, {
     required NavigationRequestContext requestContext,
   }) async {
+    final bool imported = isLocalComic(uri.toString());
     try {
       SitePage? page;
       if (isReaderChapterUri(uri)) {
@@ -663,251 +525,91 @@ extension _AppScreenPageLoadActions on _AppScreenState {
             .downloadService
             .loadCachedLibrary();
         for (final CachedComicLibraryEntry comic in library) {
-          if (comic.comicHref == uri.toString()) {
+          if (UriKeys.matchesCatalog(uri, comic.comicHref)) {
             page = _services.downloadService.buildCachedDetailPage(comic);
             break;
           }
         }
       }
       if (page == null) {
-        await _handlePageLoadFailure(
-          '本地漫画文件不存在或已损坏',
-          requestContext: requestContext,
-        );
+        if (imported) {
+          await _handlePageLoadFailure(
+            '本地漫画文件不存在或已损坏',
+            requestContext: requestContext,
+          );
+        } else {
+          _finishOfflineMiss(requestContext);
+        }
         return;
       }
-      _applyLoadedPage(
-        page,
-        requestContext: requestContext,
-        switchToTab: _shouldActivateAsyncResultTab(
-          requestContext.targetTabIndex,
-        ),
-      );
+      _applyLoadedPage(page, requestContext: requestContext);
     } catch (_) {
       await _handlePageLoadFailure('无法读取本地漫画', requestContext: requestContext);
     }
   }
 
   Future<void> _revalidateCachedPage(
-    Uri uri, {
-    required PageQueryKey key,
-    required CachedPageEnvelope cachedEntry,
-    required NavigationRequestContext requestContext,
-    required PagePreparation preparation,
-    Uri? visibleUri,
-  }) async {
-    if (!preparation.isCurrent) return;
-    final showLoading = !_pageRepository.renewsWithoutFetch(uri, cachedEntry);
-    if (showLoading) _markTabEntryLoading(requestContext);
+    Uri uri,
+    CachedPageHit hit,
+    NavigationRequestContext request,
+    PagePreparation preparation,
+  ) async {
+    await Future<void>.delayed(_backgroundRevalidateDelay);
+    if (!preparation.isCurrent || _reachability.isOffline) return;
+    final requestUri = AppConfig.rewriteToCurrentHost(uri);
+    final showLoading = !_pageRepository.renewsWithoutFetch(uri, hit.envelope);
+    if (showLoading) _markTabEntryLoading(request);
     try {
-      final SitePage? refreshed = await _pageRepository.revalidate(
-        uri,
-        key: key,
-        envelope: cachedEntry,
-        requestContext: requestContext,
+      final refreshed = await _pageRepository.revalidate(
+        requestUri,
+        key: hit.key,
+        envelope: hit.envelope,
+        requestContext: request,
       );
-      if (!preparation.isCurrent) {
-        _recordDiscardedMutation(requestContext, phase: 'revalidate-complete');
-        return;
-      }
       if (refreshed != null) {
-        final SitePage? preparedPage = await preparation.prepare(refreshed);
-        if (preparedPage == null || !preparation.isCurrent) return;
+        final page = await preparation.prepare(refreshed);
+        if (page == null) return;
         _applyLoadedPage(
-          preparedPage,
-          requestContext: requestContext,
-          switchToTab: _shouldActivateAsyncResultTab(
-            requestContext.targetTabIndex,
-          ),
-          visibleUri: visibleUri,
+          page,
+          requestContext: request,
+          visibleUri: page is ProfilePageData ? uri : null,
           backgroundRefresh: true,
         );
         return;
       }
-      if (showLoading) _finishTabEntryLoading(requestContext);
-    } catch (_) {
-      if (showLoading) _finishTabEntryLoading(requestContext);
-    }
-  }
-
-  Future<void> _loadProfilePage({
-    Uri? targetUri,
-    bool forceRefresh = false,
-    bool preserveVisiblePage = false,
-    NavigationIntent historyMode = NavigationIntent.push,
-  }) async {
-    if (!_shell.bootstrapReady) {
-      await _bootstrap(targetUri: targetUri ?? AppConfig.profileUri);
-      return;
-    }
-    final int sessionGeneration = _sessionController.generation;
-    if (!_sessionController.accepts(sessionGeneration)) return;
-    _scrollState.persistVisiblePageState();
-    if (!preserveVisiblePage) {
-      _scrollState.resetStandardScrollPosition();
-    }
-    final Uri resolvedTargetUri = _profileUriWithSort(
-      targetUri ?? AppConfig.profileUri,
-    );
-    const int profileTabIndex = 3;
-    final NavigationRequestContext requestContext = _prepareRouteEntry(
-      resolvedTargetUri,
-      targetTabIndex: profileTabIndex,
-      intent: historyMode,
-      preserveVisiblePage: preserveVisiblePage,
-    );
-    // 先恢复会话，避免个人页按 guest 缓存。
-    await _services.session.ensureInitialized();
-    if (!_sessionController.accepts(sessionGeneration) ||
-        !_canCommitRequest(requestContext)) {
-      return;
-    }
-    final PageQueryKey key = _pageQueryKeyForUri(resolvedTargetUri);
-    final PagePreparation preparation = _createPagePreparation(
-      sessionGeneration: sessionGeneration,
-      authScope: key.authScope,
-      isRequestCurrent: () => _canCommitRequest(requestContext),
-    );
-    final ProfileSubview activeSubview = AppConfig.profileSubviewForUri(
-      resolvedTargetUri,
-    );
-
-    if (activeSubview == ProfileSubview.cached ||
-        activeSubview == ProfileSubview.blocked) {
-      try {
-        final ProfilePageData localProfilePage = await _services
-            .localProfilePageLoader
-            .loadLocalProfile(resolvedTargetUri, authScope: key.authScope);
-        if (!preparation.isCurrent) {
-          _recordDiscardedMutation(
-            requestContext,
-            phase: 'profile-cached-local',
-          );
-          return;
-        }
-        _applyLoadedPage(
-          localProfilePage,
-          requestContext: requestContext,
-          switchToTab: _shouldActivateAsyncResultTab(
-            requestContext.targetTabIndex,
-          ),
-          visibleUri: activeSubview == ProfileSubview.blocked
-              ? null
-              : resolvedTargetUri,
-        );
-      } catch (error) {
-        await _handlePageLoadFailure(error, requestContext: requestContext);
-      }
-      return;
-    }
-
-    try {
-      if (!forceRefresh) {
-        final bool appliedCachedOrLocal = await _applyFastProfilePage(
-          resolvedTargetUri,
-          key: key,
-          requestContext: requestContext,
-          preparation: preparation,
-        );
-        if (appliedCachedOrLocal) {
-          return;
-        }
-      }
-
-      if (!preparation.isCurrent) return;
-      final SitePage profilePage = await _pageRepository.loadFresh(
-        resolvedTargetUri,
-        authScope: key.authScope,
-        requestContext: requestContext,
-      );
-      if (!preparation.isCurrent) {
-        _recordDiscardedMutation(requestContext, phase: 'profile-load');
-        return;
-      }
-      if (profilePage is! ProfilePageData) {
-        return;
-      }
-      _applyLoadedPage(
-        profilePage,
-        requestContext: requestContext,
-        switchToTab: _shouldActivateAsyncResultTab(
-          requestContext.targetTabIndex,
-        ),
-        visibleUri: resolvedTargetUri,
-      );
+      if (showLoading) _finishTabEntryLoading(request);
     } catch (error) {
-      await _handlePageLoadFailure(error, requestContext: requestContext);
+      if (!showLoading || !preparation.isCurrent) return;
+      _finishTabEntryLoading(request);
+      if (error is! SupersededPageLoadException) {
+        unawaited(_checkFailedRequest(request, requestUri.host, error: error));
+      }
     }
   }
 
-  Future<bool> _applyFastProfilePage(
-    Uri targetUri, {
-    required PageQueryKey key,
-    required NavigationRequestContext requestContext,
-    required PagePreparation preparation,
-  }) async {
-    final CachedPageHit? cachedHit = await _pageRepository.readCached(key);
-    if (!preparation.isCurrent) {
-      _recordDiscardedMutation(requestContext, phase: 'profile-cached-read');
-      return true;
-    }
-    if (cachedHit != null && cachedHit.page is ProfilePageData) {
-      _applyLoadedPage(
-        cachedHit.page,
-        requestContext: requestContext,
-        switchToTab: _shouldActivateAsyncResultTab(
-          requestContext.targetTabIndex,
-        ),
-        visibleUri: targetUri,
-      );
-      if (!cachedHit.envelope.isSoftExpired(DateTime.now())) {
-        return true;
-      }
-      unawaited(
-        _runDeferredBackgroundRefresh(requestContext, () {
-          return _revalidateCachedPage(
-            targetUri,
-            key: key,
-            cachedEntry: cachedHit.envelope,
-            requestContext: requestContext,
-            preparation: preparation,
-            visibleUri: targetUri,
-          );
-        }),
-      );
-      return true;
-    }
-
-    if (key.authScope != LocalLibraryStore.guestScope) {
-      return false;
-    }
-    final ProfilePageData localProfilePage = await _services
-        .localProfilePageLoader
-        .loadLocalProfile(targetUri, authScope: key.authScope);
-    if (!preparation.isCurrent) {
-      _recordDiscardedMutation(requestContext, phase: 'profile-local-read');
-      return true;
-    }
-    _applyLoadedPage(
-      localProfilePage,
-      requestContext: requestContext,
-      switchToTab: _shouldActivateAsyncResultTab(requestContext.targetTabIndex),
-      visibleUri: targetUri,
+  void _finishOfflineMiss(NavigationRequestContext request) {
+    final page = _page;
+    final hasCurrentPage =
+        page != null &&
+        AppConfig.routeKeyForUri(Uri.parse(page.uri)) == _currentEntry.routeKey;
+    _finishTabEntryLoading(
+      request,
+      clearPage: !hasCurrentPage,
+      message: hasCurrentPage ? null : _offlinePageMessage,
     );
-    return true;
   }
 
   Future<void> _handlePageLoadFailure(
     Object error, {
     required NavigationRequestContext requestContext,
+    String? failedHost,
   }) async {
-    if (error is SupersededPageLoadException) {
-      _finishTabEntryLoading(requestContext);
-      return;
-    }
-
     if (!_canCommitRequest(requestContext)) {
       _recordDiscardedMutation(requestContext, phase: 'page-load-failure');
+      return;
+    }
+    if (error is SupersededPageLoadException) {
+      _finishTabEntryLoading(requestContext);
       return;
     }
 
@@ -920,21 +622,15 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       return;
     }
 
-    final PrimaryTabRouteEntry entry = _tabSessionStore.currentEntry(
-      requestContext.targetTabIndex,
-    );
-    if (entry.page is DiscoverPageData || entry.page is ProfilePageData) {
+    final page = _page;
+    if (page == null || page is DiscoverPageData || page is ProfilePageData) {
       _finishTabEntryLoading(requestContext, message: message);
-      return;
-    }
-    if (entry.page != null) {
+    } else {
       _finishTabEntryLoading(requestContext);
-      if (requestContext.targetTabIndex == _nav.selectedIndex) {
-        _showNotice(message);
-      }
-      return;
+      _showNotice(message);
     }
-
-    _finishTabEntryLoading(requestContext, message: message);
+    if (failedHost != null) {
+      unawaited(_checkFailedRequest(requestContext, failedHost, error: error));
+    }
   }
 }

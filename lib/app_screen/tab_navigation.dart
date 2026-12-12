@@ -15,80 +15,54 @@ extension _AppScreenTabNavigation on _AppScreenState {
   }
 
   Future<void> _retryCurrentPage() async {
-    final SitePage? page = _page;
-    if (page is ProfilePageData ||
-        (page == null && isProfileUri(_currentUri))) {
-      await Future.wait(<Future<void>>[
-        _loadProfilePage(
-          targetUri: _currentUri,
-          forceRefresh: true,
-          preserveVisiblePage: _page != null,
-          historyMode: NavigationIntent.preserve,
-        ),
-        if (AppConfig.profileSubviewForUri(_currentUri) ==
-            ProfileSubview.cached)
-          _refreshCachedComics(forceRescan: true),
-      ]);
+    if (_reachability.isOffline && _currentPageUsesSite) {
+      await _reachability.check();
       return;
     }
-    await _loadUri(
-      _currentUri,
-      bypassCache: true,
-      preserveVisiblePage: _page != null,
-      sourceTabIndex: _nav.selectedIndex,
-      historyMode: NavigationIntent.preserve,
-    );
+    final rescan =
+        isProfileUri(_currentUri) &&
+        AppConfig.profileSubviewForUri(_currentUri) == ProfileSubview.cached;
+    await Future.wait([
+      _reloadCurrentRoute(bypassCache: true),
+      if (rescan) _refreshCachedComics(forceRescan: true),
+    ]);
   }
 
   Future<void> _loadHome() async {
     await _loadUri(
-      _targetUriForPrimaryTab(0, resetToRoot: true),
+      appDestinations.first.uri,
       preserveVisiblePage: true,
       historyMode: NavigationIntent.resetToRoot,
     );
   }
 
-  ProfileCollectionSort _effectiveProfileCollectionSort(
-    ProfileCollectionSort sort,
-  ) {
-    final SitePage? page = _page;
-    final bool isLoggedIn = page is ProfilePageData
-        ? page.isLoggedIn
-        : _services.session.isAuthenticated;
-    if (isLoggedIn && sort == ProfileCollectionSort.alphabetical) {
+  ProfileCollectionSort _profileSortFor(Uri uri) {
+    final sort = uri.queryParameters.containsKey('sort')
+        ? AppConfig.profileCollectionSortForUri(uri)
+        : _preferencesController.profileCollectionSort;
+    if (_services.session.isAuthenticated &&
+        sort == ProfileCollectionSort.alphabetical) {
       return AppConfig.defaultProfileCollectionSort;
     }
     return sort;
   }
 
-  ProfileCollectionSort _preferredProfileCollectionSort() {
-    return _effectiveProfileCollectionSort(
-      _preferencesController.profileCollectionSort,
-    );
-  }
-
   Uri _profileUriWithSort(Uri uri) {
     final Uri normalizedUri = AppConfig.rewriteToCurrentHost(uri);
     final ProfileSubview view = AppConfig.profileSubviewForUri(normalizedUri);
-    if (view != ProfileSubview.root && view != ProfileSubview.collections) {
+    if (!view.showsCollections) {
       return normalizedUri;
     }
     final Map<String, String> queryParameters = Map<String, String>.from(
       normalizedUri.queryParameters,
     );
-    final ProfileCollectionSort sort = queryParameters.containsKey('sort')
-        ? _effectiveProfileCollectionSort(
-            AppConfig.profileCollectionSortForUri(normalizedUri),
-          )
-        : _preferredProfileCollectionSort();
+    final sort = _profileSortFor(normalizedUri);
     queryParameters['sort'] = AppConfig.profileCollectionSortQueryValue(sort);
     if (view == ProfileSubview.root) {
       queryParameters.remove('view');
       queryParameters.remove('page');
     }
-    return normalizedUri.replace(
-      queryParameters: queryParameters.isEmpty ? null : queryParameters,
-    );
+    return normalizedUri.replace(queryParameters: queryParameters);
   }
 
   void _openProfileSubview(
@@ -97,18 +71,13 @@ extension _AppScreenTabNavigation on _AppScreenState {
     ProfileCollectionSort? collectionSort,
     NavigationIntent historyMode = NavigationIntent.push,
   }) {
-    final ProfileCollectionSort? effectiveCollectionSort =
-        view == ProfileSubview.collections
-        ? _effectiveProfileCollectionSort(
-            collectionSort ?? _preferencesController.profileCollectionSort,
-          )
-        : null;
     unawaited(
-      _loadProfilePage(
-        targetUri: AppConfig.buildProfileUri(
+      _loadUri(
+        AppConfig.buildProfileUri(
           view: view,
           page: page,
-          collectionSort: effectiveCollectionSort,
+          collectionSort:
+              collectionSort ?? _preferencesController.profileCollectionSort,
         ),
         preserveVisiblePage: _page is ProfilePageData,
         historyMode: historyMode,
@@ -212,6 +181,7 @@ extension _AppScreenTabNavigation on _AppScreenState {
 
   Future<void> _openHref(
     String href, {
+    bool bypassCache = false,
     String prevHref = '',
     String nextHref = '',
     String catalogHref = '',
@@ -226,12 +196,9 @@ extension _AppScreenTabNavigation on _AppScreenState {
       href,
       currentUri: _currentUri,
     );
-    if (isLoginUri(targetUri)) {
-      await _openAuthFlow();
-      return;
-    }
     await _loadUri(
       targetUri,
+      bypassCache: bypassCache,
       sourceTabIndex: sourceTabIndex ?? _nav.selectedIndex,
       historyMode: historyMode,
       cachedChapterContext: CachedChapterNavigationContext(
@@ -243,81 +210,70 @@ extension _AppScreenTabNavigation on _AppScreenState {
   }
 
   Future<void> _toggleDetailCollection(DetailPageData page) {
-    return _runExclusive(
-      isBusy: () => _shell.isUpdatingCollection,
-      setBusy: (bool value) => _shell.isUpdatingCollection = value,
-      action: () async {
-        final int sourceTabIndex = _nav.selectedIndex;
-        final String routeKey = _tabSessionStore
-            .currentEntry(sourceTabIndex)
-            .routeKey;
-        final PagePreparation preparation = _createPagePreparation(
-          sessionGeneration: _sessionController.generation,
-          authScope: _pageQueryKeyForUri(Uri.parse(page.uri)).authScope,
-          isRequestCurrent: () =>
-              _tabSessionStore.currentEntry(sourceTabIndex).routeKey ==
-              routeKey,
-        );
-        if (!preparation.isCurrent) return;
-        final bool nextCollected = !page.isCollected;
-        try {
-          if (_services.session.isAuthenticated &&
-              (_services.session.token ?? '').isNotEmpty) {
-            await _services.siteApiClient.setComicCollection(
-              comicId: page.comicId,
-              isCollected: nextCollected,
-            );
-          } else {
-            if (nextCollected) {
-              final String secondaryText = page.updatedAt.trim().isNotEmpty
-                  ? page.updatedAt.trim()
-                  : page.status.trim();
-              await _services.localLibraryStore.upsertCollection(
-                LocalLibraryStore.guestScope,
-                ProfileLibraryItem(
-                  title: page.title.trim(),
-                  coverUrl: page.coverUrl.trim(),
-                  href: page.uri.trim(),
-                  subtitle: page.authors.trim(),
-                  secondaryText: secondaryText,
-                  updatedAt: page.updatedAt.trim(),
-                ),
-              );
-            } else {
-              await _services.localLibraryStore.removeCollection(
-                LocalLibraryStore.guestScope,
-                page.uri,
-              );
-            }
-          }
-          if (!preparation.isCurrent) return;
-          final DetailPageData updatedPage = page.copyWith(
+    return _runExclusive(ShellAction.collection, () async {
+      final int sourceTabIndex = _nav.selectedIndex;
+      final String routeKey = _tabSessionStore
+          .currentEntry(sourceTabIndex)
+          .routeKey;
+      final PagePreparation preparation = _createPagePreparation(
+        authScope: _authScopeForUri(Uri.parse(page.uri)),
+        isRequestCurrent: () =>
+            _tabSessionStore.currentEntry(sourceTabIndex).routeKey == routeKey,
+      );
+      if (!preparation.isCurrent) return;
+      final bool nextCollected = !page.isCollected;
+      try {
+        if (_services.session.isAuthenticated) {
+          await _services.siteApiClient.setComicCollection(
+            comicId: page.comicId,
             isCollected: nextCollected,
           );
-          _mutateSessionState(() {
-            _tabSessionStore.updatePage(sourceTabIndex, updatedPage);
-          }, syncSearch: sourceTabIndex == _nav.selectedIndex);
-          unawaited(preparation.persistDetail(updatedPage));
-          if (mounted) {
-            if (!PlatformCapabilities.isDesktop) {
-              unawaited(HapticFeedback.lightImpact());
-            }
-            _showNotice(nextCollected ? '已加入书架' : '已取消收藏');
-          }
-        } catch (error) {
-          if (!preparation.isCurrent) return;
-          final String message = error is SiteApiException
-              ? error.message
-              : error.toString();
-          if (message.contains('登录已失效')) {
-            await _logout(showFeedback: false);
-          }
-          if (mounted) {
-            _showNotice(message.isEmpty ? '收藏操作失败，请稍后重试。' : message);
+        } else {
+          if (nextCollected) {
+            final String secondaryText = page.updatedAt.trim().isNotEmpty
+                ? page.updatedAt.trim()
+                : page.status.trim();
+            await _services.localLibraryStore.upsertCollection(
+              LocalLibraryStore.guestScope,
+              ProfileLibraryItem(
+                title: page.title.trim(),
+                coverUrl: page.coverUrl.trim(),
+                href: page.uri.trim(),
+                subtitle: page.authors.trim(),
+                secondaryText: secondaryText,
+                updatedAt: page.updatedAt.trim(),
+              ),
+            );
+          } else {
+            await _services.localLibraryStore.removeCollection(
+              LocalLibraryStore.guestScope,
+              page.uri,
+            );
           }
         }
-      },
-    );
+        if (!preparation.isCurrent) return;
+        final DetailPageData updatedPage = page.copyWith(
+          isCollected: nextCollected,
+        );
+        _mutateSessionState(() {
+          _tabSessionStore.updatePage(sourceTabIndex, updatedPage);
+        }, syncSearch: sourceTabIndex == _nav.selectedIndex);
+        unawaited(preparation.persistDetail(updatedPage));
+        if (!PlatformCapabilities.isDesktop) {
+          unawaited(HapticFeedback.lightImpact());
+        }
+        _showNotice(nextCollected ? '已加入书架' : '已取消收藏');
+      } catch (error) {
+        if (!preparation.isCurrent) return;
+        final String message = error is SiteApiException
+            ? error.message
+            : error.toString();
+        if (message.contains('登录已失效')) {
+          await _logout(showFeedback: false);
+        }
+        _showNotice(message.isEmpty ? '收藏操作失败，请稍后重试。' : message);
+      }
+    });
   }
 
   Future<void> _openAuthFlow() async {
@@ -354,16 +310,15 @@ extension _AppScreenTabNavigation on _AppScreenState {
       // 用户信息绑定失败不影响登录态。
     }
     await _syncHostCookies();
-    await _loadProfilePage(
-      forceRefresh: true,
+    await _loadUri(
+      AppConfig.profileUri,
+      bypassCache: true,
       historyMode: NavigationIntent.resetToRoot,
     );
   }
 
   Future<void> _logout({bool showFeedback = true}) async {
     if (_sessionController.isLoggingOut) return;
-    _scrollState.persistVisiblePageState();
-    _scrollState.resetStandardScrollPosition();
     var cleanupFailed = false;
     try {
       await _sessionController.logout();
@@ -374,20 +329,9 @@ extension _AppScreenTabNavigation on _AppScreenState {
       });
     }
     if (!mounted) return;
-    _mutateSessionState(() {
-      for (int index = 0; index < appDestinations.length; index += 1) {
-        _abandonCurrentRequest(index, phase: 'logout');
-      }
-      _setSelectedPrimaryTabIndex(3);
-      _tabSessionStore.resetToRoot(3);
-      _tabSessionStore.updateCurrent(
-        3,
-        (PrimaryTabRouteEntry entry) => entry.copyWith(clearPage: true),
-      );
-    });
-    await _loadProfilePage(
-      forceRefresh: true,
-      preserveVisiblePage: true,
+    await _loadUri(
+      AppConfig.profileUri,
+      bypassCache: true,
       historyMode: NavigationIntent.resetToRoot,
     );
     if (cleanupFailed) {
@@ -404,39 +348,20 @@ extension _AppScreenTabNavigation on _AppScreenState {
     return _shell.appVersion;
   }
 
-  Uri _targetUriForPrimaryTab(int index, {bool resetToRoot = false}) {
-    if (resetToRoot) {
-      return appDestinations[index].uri;
-    }
-    return _tabSessionStore.currentEntry(index).uri;
-  }
-
-  bool _activateRestoredPrimaryTab(int index) {
-    if (index == _nav.selectedIndex) {
-      return false;
-    }
-    final PrimaryTabRouteEntry entry = _tabSessionStore.currentEntry(index);
-    final SitePage? page = entry.page;
-    if (page == null) {
-      return false;
-    }
-    final int previousSelectedIndex = _nav.selectedIndex;
+  void _activateRestoredPrimaryTab(int index, PrimaryTabRouteEntry entry) {
+    _scrollState.persistVisiblePageState();
     _mutateSessionState(() {
-      _abandonCurrentRequest(
-        previousSelectedIndex,
-        phase: 'restore-tab-$index',
-      );
+      _abandonCurrentRequest(_nav.selectedIndex, phase: 'restore-tab-$index');
       _abandonCurrentRequest(index, phase: 'restore-tab-$index');
       _setSelectedPrimaryTabIndex(index);
     });
-    if (page is! ReaderPageData) {
+    if (entry.page is! ReaderPageData) {
       _scrollState.restoreStandardScrollPosition(
         entry.standardScrollOffset,
         tabIndex: index,
         routeKey: entry.routeKey,
       );
     }
-    return true;
   }
 
   void _stepPrimaryTab(int step, {bool cycle = false}) {
@@ -482,62 +407,36 @@ extension _AppScreenTabNavigation on _AppScreenState {
   }
 
   Future<void> _onItemTappedInner(int index) async {
-    if (index == _nav.selectedIndex &&
-        _routes.isPrimaryTabContent &&
-        !_isLoading) {
+    final reset = index == _nav.selectedIndex;
+    if (reset && _routes.isPrimaryTabContent) {
       await _scrollState.scrollCurrentStandardPageToTop(
         onUserInteraction: _noteViewportInteraction,
       );
       return;
     }
-    if (index == 3) {
-      final bool shouldResetToRoot = index == _nav.selectedIndex;
-      final Uri targetUri = _targetUriForPrimaryTab(
-        index,
-        resetToRoot: shouldResetToRoot,
-      );
-      final PrimaryTabRouteEntry profileEntry = _tabSessionStore.currentEntry(
-        index,
-      );
-      if (!shouldResetToRoot &&
-          profileEntry.page != null &&
-          !profileNeedsRefresh(
-            uri: profileEntry.uri,
-            page: profileEntry.page,
-            isAuthenticated: _services.session.isAuthenticated,
-          )) {
-        _scrollState.persistVisiblePageState();
-        if (_activateRestoredPrimaryTab(index)) {
-          return;
-        }
-      }
-      await _loadProfilePage(
-        targetUri: targetUri,
-        preserveVisiblePage: true,
-        historyMode: shouldResetToRoot
-            ? NavigationIntent.resetToRoot
-            : NavigationIntent.preserve,
-      );
-      return;
-    }
-    final bool shouldResetToRoot = index == _nav.selectedIndex;
-    final Uri targetUri = _targetUriForPrimaryTab(
-      index,
-      resetToRoot: shouldResetToRoot,
-    );
-    if (!shouldResetToRoot &&
-        _tabSessionStore.currentEntry(index).page != null) {
-      _scrollState.persistVisiblePageState();
-      if (_activateRestoredPrimaryTab(index)) {
+    final entry = _tabSessionStore.currentEntry(index);
+    final targetUri = reset ? appDestinations[index].uri : entry.uri;
+    final profile = isProfileUri(targetUri);
+    final refreshProfile =
+        profile &&
+        profileNeedsRefresh(
+          uri: targetUri,
+          page: entry.page,
+          isAuthenticated: _services.session.isAuthenticated,
+        );
+    if (!reset && entry.page != null && !refreshProfile) {
+      _activateRestoredPrimaryTab(index, entry);
+      if (!profile ||
+          AppConfig.profileSubviewForUri(targetUri).showsCollections) {
         unawaited(_revalidateRestoredTabIfStale(index, targetUri));
-        return;
       }
+      return;
     }
     await _loadUri(
       targetUri,
-      preserveVisiblePage: !shouldResetToRoot,
+      preserveVisiblePage: !reset || (profile && entry.page is ProfilePageData),
       targetTabIndexOverride: index,
-      historyMode: shouldResetToRoot
+      historyMode: reset
           ? NavigationIntent.resetToRoot
           : NavigationIntent.preserve,
     );
@@ -548,17 +447,22 @@ extension _AppScreenTabNavigation on _AppScreenState {
   /// 现在等切换动画结束，且缓存确实过期了才重新加载。
   Future<void> _revalidateRestoredTabIfStale(int index, Uri targetUri) async {
     await Future<void>.delayed(const Duration(milliseconds: 450));
-    if (!mounted || _nav.selectedIndex != index) return;
+    bool stillVisible() =>
+        mounted &&
+        !_reachability.isOffline &&
+        !_isLoading &&
+        _nav.selectedIndex == index &&
+        _currentEntry.routeKey == AppConfig.routeKeyForUri(targetUri);
+    if (!stillVisible()) return;
     final CachedPageHit? hit = await _pageRepository.readCached(
-      _pageQueryKeyForUri(AppConfig.rewriteToCurrentHost(targetUri)),
+      _pageQueryKeyForUri(targetUri),
     );
     if (hit != null && !hit.envelope.isSoftExpired(DateTime.now())) return;
-    if (!mounted || _nav.selectedIndex != index) return;
+    if (!stillVisible()) return;
     await _loadUri(
       targetUri,
       preserveVisiblePage: true,
       skipPersistVisiblePageState: true,
-      skipIfTargetTabInactive: true,
       // 恢复标签页时保留该标签自己的栈归属。
       targetTabIndexOverride: index,
       historyMode: NavigationIntent.preserve,

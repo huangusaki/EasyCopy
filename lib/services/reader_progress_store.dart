@@ -162,14 +162,11 @@ class ReaderProgressStore {
     required String chapterHref,
   }) async {
     await ensureInitialized();
-    final String comicPathKey = _comicPathKey(
-      catalogHref: catalogHref,
-      chapterHref: chapterHref,
+    final (comicPathKey, chapterPathKey) = _progressKeys(
+      catalogHref,
+      chapterHref,
     );
-    final String chapterPathKey = _pathKey(chapterHref);
-    if (comicPathKey.isEmpty || chapterPathKey.isEmpty) {
-      return null;
-    }
+    if (chapterPathKey.isEmpty) return null;
     final ReaderProgressEntry? entry = _entries[comicPathKey];
     if (entry == null || entry.chapterPathKey != chapterPathKey) {
       return null;
@@ -178,7 +175,7 @@ class ReaderProgressStore {
   }
 
   String? latestChapterPathKeyForCatalog(String catalogHref) {
-    final String targetComicPathKey = _pathKey(catalogHref);
+    final String targetComicPathKey = UriKeys.rawPathKey(catalogHref);
     if (targetComicPathKey.isEmpty) {
       return null;
     }
@@ -191,84 +188,55 @@ class ReaderProgressStore {
 
   Set<String> visitedChapterPathKeysForCatalog(String catalogHref) {
     return UnmodifiableSetView<String>(
-      _visitedChapters[_pathKey(catalogHref)] ?? const <String>{},
+      _visitedChapters[UriKeys.rawPathKey(catalogHref)] ?? const <String>{},
     );
   }
 
   Future<void> markChapterOpened({
     required String catalogHref,
     required String chapterHref,
-  }) async {
-    await ensureInitialized();
-    final String comicPathKey = _comicPathKey(
-      catalogHref: catalogHref,
-      chapterHref: chapterHref,
-    );
-    final String chapterPathKey = _pathKey(chapterHref);
-    if (comicPathKey.isEmpty || chapterPathKey.isEmpty) {
-      return;
-    }
-    await _writes.run(() async {
-      final DateTime now = _now();
-      final ReaderProgressEntry? existingEntry = _entries[comicPathKey];
-      final bool isSameChapter =
-          existingEntry != null &&
-          existingEntry.chapterPathKey == chapterPathKey;
-      final ReaderProgressEntry nextEntry = existingEntry != null
-          ? existingEntry.copyWith(
-              chapterPathKey: chapterPathKey,
-              position: isSameChapter
-                  ? existingEntry.position
-                  : ReaderPosition.scroll(offset: 0),
-              updatedAt: now,
-            )
-          : ReaderProgressEntry(
-              comicPathKey: comicPathKey,
-              chapterPathKey: chapterPathKey,
-              position: ReaderPosition.scroll(offset: 0),
-              updatedAt: now,
-            );
-      await _persistEntry(nextEntry);
-    });
-  }
+  }) => _saveProgress(catalogHref, chapterHref);
 
   Future<void> writePosition(
     ReaderPosition position, {
     required String catalogHref,
     required String chapterHref,
+  }) => _saveProgress(catalogHref, chapterHref, position: position);
+
+  Future<void> _saveProgress(
+    String catalogHref,
+    String chapterHref, {
+    ReaderPosition? position,
   }) async {
     await ensureInitialized();
-    final String comicPathKey = _comicPathKey(
-      catalogHref: catalogHref,
-      chapterHref: chapterHref,
+    final (comicPathKey, chapterPathKey) = _progressKeys(
+      catalogHref,
+      chapterHref,
     );
-    final String chapterPathKey = _pathKey(chapterHref);
-    if (comicPathKey.isEmpty || chapterPathKey.isEmpty) {
-      return;
-    }
-    final ReaderPosition normalizedPosition = _normalizePosition(position);
-    await _writes.run(() async {
+    if (chapterPathKey.isEmpty) return;
+    final normalized = position == null ? null : _normalizePosition(position);
+    await _writes.run(() {
       final DateTime now = _now();
-      final ReaderProgressEntry? existingEntry = _entries[comicPathKey];
-      final ReaderProgressEntry nextEntry = existingEntry != null
-          ? existingEntry.copyWith(
-              chapterPathKey: chapterPathKey,
-              position: normalizedPosition,
-              updatedAt: now,
-            )
-          : ReaderProgressEntry(
-              comicPathKey: comicPathKey,
-              chapterPathKey: chapterPathKey,
-              position: normalizedPosition,
-              updatedAt: now,
-            );
-      await _persistEntry(nextEntry);
+      final existing = _entries[comicPathKey];
+      final nextPosition =
+          normalized ??
+          (existing != null && existing.chapterPathKey == chapterPathKey
+              ? existing.position
+              : ReaderPosition.scroll());
+      return _persistEntry(
+        ReaderProgressEntry(
+          comicPathKey: comicPathKey,
+          chapterPathKey: chapterPathKey,
+          position: nextPosition,
+          updatedAt: now,
+        ),
+      );
     });
   }
 
   Future<void> remove(String catalogHref) async {
     await ensureInitialized();
-    final String comicPathKey = _pathKey(catalogHref);
+    final String comicPathKey = UriKeys.rawPathKey(catalogHref);
     if (comicPathKey.isEmpty) {
       return;
     }
@@ -371,19 +339,10 @@ class ReaderProgressStore {
     );
   }
 
-  String _pathKey(String href) {
-    return _pathKeyFromValue(href);
-  }
-
-  String _comicPathKey({
-    required String catalogHref,
-    required String chapterHref,
-  }) {
-    final String catalogPathKey = _pathKey(catalogHref);
-    if (catalogPathKey.isNotEmpty) {
-      return catalogPathKey;
-    }
-    return _pathKey(chapterHref);
+  (String, String) _progressKeys(String catalogHref, String chapterHref) {
+    final String catalog = UriKeys.rawPathKey(catalogHref);
+    final String chapter = UriKeys.rawPathKey(chapterHref);
+    return (catalog.isEmpty ? chapter : catalog, chapter);
   }
 
   Future<void> _persistEntry(ReaderProgressEntry entry) async {
@@ -449,5 +408,3 @@ class ReaderProgressStore {
         .toSet();
   }
 }
-
-String _pathKeyFromValue(String href) => UriKeys.rawPathKey(href);

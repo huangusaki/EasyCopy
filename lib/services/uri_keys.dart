@@ -19,4 +19,16 @@ class UriKeys {
     }
     return uri.path.trim();
   }
+
+  static String catalogPath(String href) {
+    final path = rawPathKey(href);
+    return path.endsWith('/') ? path.substring(0, path.length - 1) : path;
+  }
+
+  static bool matchesCatalog(Uri target, String href) {
+    final candidate = Uri.tryParse(href);
+    return candidate != null &&
+        candidate.path == target.path &&
+        (candidate.scheme == 'local') == (target.scheme == 'local');
+  }
 }

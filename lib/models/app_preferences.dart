@@ -57,12 +57,10 @@ enum ReaderOpeningPosition { top, center }
 
 enum DownloadStorageMode { defaultDirectory, customDirectory }
 
-String _enumName(Enum value) => value.name;
-
 T _enumValue<T extends Enum>(Iterable<T> values, Object? rawValue, T fallback) {
   final String value = (rawValue as String?)?.trim() ?? '';
   for (final T entry in values) {
-    if (_enumName(entry) == value) {
+    if (entry.name == value) {
       return entry;
     }
   }
@@ -73,20 +71,7 @@ int _primaryTabIndex(Object? rawValue) {
   final int? parsed = rawValue is num
       ? rawValue.round()
       : int.tryParse((rawValue as String?)?.trim() ?? '');
-  return (parsed ?? 0).clamp(0, 3).toInt();
-}
-
-double _clampUnit(Object? rawValue, double fallback) {
-  if (rawValue is num) {
-    return rawValue.toDouble().clamp(0.0, 1.0);
-  }
-  if (rawValue is String) {
-    final double? parsed = double.tryParse(rawValue.trim());
-    if (parsed != null) {
-      return parsed.clamp(0.0, 1.0);
-    }
-  }
-  return fallback;
+  return (parsed ?? 0).clamp(0, 3);
 }
 
 double _clampRange(
@@ -95,16 +80,12 @@ double _clampRange(
   double maxValue,
   double fallback,
 ) {
-  if (rawValue is num) {
-    return rawValue.toDouble().clamp(minValue, maxValue);
-  }
-  if (rawValue is String) {
-    final double? parsed = double.tryParse(rawValue.trim());
-    if (parsed != null) {
-      return parsed.clamp(minValue, maxValue);
-    }
-  }
-  return fallback;
+  final double? parsed = switch (rawValue) {
+    num value => value.toDouble(),
+    String value => double.tryParse(value.trim()),
+    _ => null,
+  };
+  return parsed == null ? fallback : parsed.clamp(minValue, maxValue);
 }
 
 @immutable
@@ -128,8 +109,6 @@ class WallpaperPreferences {
   static const double minCropExtent = 0.05;
 
   factory WallpaperPreferences.fromJson(Map<String, Object?> json) {
-    final double left = _clampUnit(json['cropLeft'], 0.0);
-    final double top = _clampUnit(json['cropTop'], 0.0);
     final double width = _clampRange(
       json['cropWidth'],
       minCropExtent,
@@ -145,15 +124,15 @@ class WallpaperPreferences {
     return WallpaperPreferences(
       enabled: (json['enabled'] as bool?) ?? false,
       imageFileName: ((json['imageFileName'] as String?) ?? '').trim(),
-      brightness: _clampUnit(json['brightness'], defaultBrightness),
+      brightness: _clampRange(json['brightness'], 0.0, 1.0, defaultBrightness),
       blurSigma: _clampRange(
         json['blurSigma'],
         0.0,
         maxBlurSigma,
         defaultBlurSigma,
       ),
-      cropLeft: left.clamp(0.0, 1.0 - width),
-      cropTop: top.clamp(0.0, 1.0 - height),
+      cropLeft: _clampRange(json['cropLeft'], 0.0, 1.0 - width, 0.0),
+      cropTop: _clampRange(json['cropTop'], 0.0, 1.0 - height, 0.0),
       cropWidth: width,
       cropHeight: height,
     );
@@ -297,7 +276,7 @@ class DownloadPreferences {
 
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'mode': _enumName(mode),
+      'mode': mode.name,
       'customBasePath': customBasePath,
       'customTreeUri': customTreeUri,
       'customDisplayPath': customDisplayPath,
@@ -431,10 +410,10 @@ class ReaderPreferences {
 
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'screenOrientation': _enumName(screenOrientation),
-      'readingDirection': _enumName(readingDirection),
-      'pageFit': _enumName(pageFit),
-      'openingPosition': _enumName(openingPosition),
+      'screenOrientation': screenOrientation.name,
+      'readingDirection': readingDirection.name,
+      'pageFit': pageFit.name,
+      'openingPosition': openingPosition.name,
       'autoPageTurnSeconds': autoPageTurnSeconds,
       'keepScreenOn': keepScreenOn,
       'showClock': showClock,
@@ -465,35 +444,26 @@ class AppPreferences {
   });
 
   factory AppPreferences.fromJson(Map<String, Object?> json) {
+    Map<String, Object?> section(String key) {
+      final raw = json[key] as Map<Object?, Object?>?;
+      if (raw is Map<String, Object?>) return raw;
+      return raw?.map((key, value) => MapEntry(key.toString(), value)) ??
+          const <String, Object?>{};
+    }
+
     return AppPreferences(
       themePreference: _readThemePreference(json['themePreference']),
       readerPreferences: ReaderPreferences.fromJson(
-        ((json['readerPreferences'] as Map<Object?, Object?>?) ??
-                const <Object?, Object?>{})
-            .map(
-              (Object? key, Object? value) => MapEntry(key.toString(), value),
-            ),
+        section('readerPreferences'),
       ),
       downloadPreferences: DownloadPreferences.fromJson(
-        ((json['downloadPreferences'] as Map<Object?, Object?>?) ??
-                const <Object?, Object?>{})
-            .map(
-              (Object? key, Object? value) => MapEntry(key.toString(), value),
-            ),
+        section('downloadPreferences'),
       ),
       wallpaperPreferences: WallpaperPreferences.fromJson(
-        ((json['wallpaperPreferences'] as Map<Object?, Object?>?) ??
-                const <Object?, Object?>{})
-            .map(
-              (Object? key, Object? value) => MapEntry(key.toString(), value),
-            ),
+        section('wallpaperPreferences'),
       ),
       shortcutPreferences: ShortcutPreferences.fromJson(
-        ((json['shortcutPreferences'] as Map<Object?, Object?>?) ??
-                const <Object?, Object?>{})
-            .map(
-              (Object? key, Object? value) => MapEntry(key.toString(), value),
-            ),
+        section('shortcutPreferences'),
       ),
       profileCollectionSort: _enumValue<ProfileCollectionSort>(
         ProfileCollectionSort.values,
@@ -532,60 +502,26 @@ class AppPreferences {
   final ProfileCollectionSort profileCollectionSort;
   final int lastPrimaryTabIndex;
   final ChineseConversionMode chineseConversionMode;
-  ThemeMode get materialThemeMode {
-    switch (themePreference) {
-      case AppThemePreference.system:
-        return ThemeMode.system;
-      case AppThemePreference.pureWhite:
-      case AppThemePreference.warmLight:
-      case AppThemePreference.lightOrange:
-      case AppThemePreference.softGreen:
-      case AppThemePreference.bluePink:
-      case AppThemePreference.lightBlueGreen:
-        return ThemeMode.light;
-      case AppThemePreference.pureBlack:
-      case AppThemePreference.warmDark:
-        return ThemeMode.dark;
-    }
-  }
 
-  ThemeData buildLightTheme() {
-    switch (themePreference) {
-      case AppThemePreference.system:
-      case AppThemePreference.pureWhite:
-        return AppTheme.buildPureWhiteTheme();
-      case AppThemePreference.warmLight:
-        return AppTheme.buildWarmLightTheme();
-      case AppThemePreference.lightOrange:
-        return AppTheme.buildLightOrangeTheme();
-      case AppThemePreference.softGreen:
-        return AppTheme.buildSoftGreenTheme();
-      case AppThemePreference.bluePink:
-        return AppTheme.buildBluePinkTheme();
-      case AppThemePreference.lightBlueGreen:
-        return AppTheme.buildLightBlueGreenTheme();
-      case AppThemePreference.warmDark:
-      case AppThemePreference.pureBlack:
-        return AppTheme.buildPureWhiteTheme();
-    }
-  }
+  ThemeMode get materialThemeMode => switch (themePreference) {
+    AppThemePreference.system => ThemeMode.system,
+    AppThemePreference.pureBlack ||
+    AppThemePreference.warmDark => ThemeMode.dark,
+    _ => ThemeMode.light,
+  };
 
-  ThemeData buildDarkTheme() {
-    switch (themePreference) {
-      case AppThemePreference.system:
-      case AppThemePreference.pureBlack:
-        return AppTheme.buildPureBlackTheme();
-      case AppThemePreference.warmDark:
-        return AppTheme.buildWarmDarkTheme();
-      case AppThemePreference.pureWhite:
-      case AppThemePreference.warmLight:
-      case AppThemePreference.lightOrange:
-      case AppThemePreference.softGreen:
-      case AppThemePreference.bluePink:
-      case AppThemePreference.lightBlueGreen:
-        return AppTheme.buildPureBlackTheme();
-    }
-  }
+  ThemeData buildLightTheme() => switch (themePreference) {
+    AppThemePreference.warmLight => AppTheme.buildWarmLightTheme(),
+    AppThemePreference.lightOrange => AppTheme.buildLightOrangeTheme(),
+    AppThemePreference.softGreen => AppTheme.buildSoftGreenTheme(),
+    AppThemePreference.bluePink => AppTheme.buildBluePinkTheme(),
+    AppThemePreference.lightBlueGreen => AppTheme.buildLightBlueGreenTheme(),
+    _ => AppTheme.buildPureWhiteTheme(),
+  };
+
+  ThemeData buildDarkTheme() => themePreference == AppThemePreference.warmDark
+      ? AppTheme.buildWarmDarkTheme()
+      : AppTheme.buildPureBlackTheme();
 
   AppPreferences copyWith({
     AppThemePreference? themePreference,
@@ -613,14 +549,14 @@ class AppPreferences {
 
   Map<String, Object?> toJson() {
     return <String, Object?>{
-      'themePreference': _enumName(themePreference),
+      'themePreference': themePreference.name,
       'readerPreferences': readerPreferences.toJson(),
       'downloadPreferences': downloadPreferences.toJson(),
       'wallpaperPreferences': wallpaperPreferences.toJson(),
       'shortcutPreferences': shortcutPreferences.toJson(),
-      'profileCollectionSort': _enumName(profileCollectionSort),
+      'profileCollectionSort': profileCollectionSort.name,
       'lastPrimaryTabIndex': lastPrimaryTabIndex,
-      'chineseConversionMode': _enumName(chineseConversionMode),
+      'chineseConversionMode': chineseConversionMode.name,
     };
   }
 }

@@ -77,6 +77,7 @@ extension _AppScreenPageSections on _AppScreenState {
   }
 
   List<Widget> _buildErrorSections(BuildContext context) {
+    final offline = _reachability.isOffline && _currentPageUsesSite;
     return <Widget>[
       ..._buildStandardTopContent(context),
       _hPaddedBox(
@@ -90,30 +91,37 @@ extension _AppScreenPageSections on _AppScreenState {
                 color: Theme.of(context).colorScheme.error,
               ),
               const SizedBox(height: 14),
-              const Text(
-                '页面暂时无法加载',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+              Text(
+                offline ? '无网络模式' : '页面暂时无法加载',
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w800,
+                ),
               ),
               const SizedBox(height: 10),
               Text(_errorMessage ?? '', textAlign: TextAlign.center),
-              const SizedBox(height: 10),
-              Text(
-                _currentUri.toString(),
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onSurface.withValues(alpha: 0.62),
-                  fontSize: 12,
+              if (!offline) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _currentUri.toString(),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Theme.of(
+                      context,
+                    ).colorScheme.onSurface.withValues(alpha: 0.62),
+                    fontSize: 12,
+                  ),
                 ),
-              ),
+              ],
               const SizedBox(height: 20),
               Row(
                 children: <Widget>[
                   Expanded(
                     child: FilledButton.tonal(
-                      onPressed: _loadHome,
-                      child: const Text('回到首页'),
+                      onPressed: offline
+                          ? () => _openProfileSubview(ProfileSubview.cached)
+                          : _loadHome,
+                      child: Text(offline ? '已缓存漫画' : '回到首页'),
                     ),
                   ),
                   const SizedBox(width: 12),
@@ -485,7 +493,7 @@ extension _AppScreenPageSections on _AppScreenState {
           onToggleCollection: local || page.comicId.trim().isEmpty
               ? null
               : () => unawaited(_toggleDetailCollection(page)),
-          isCollectionBusy: _shell.isUpdatingCollection,
+          isCollectionBusy: _shell.busyActions.contains(ShellAction.collection),
           onTagTap: _searchActions.submitFromCurrentStack,
           onAuthorTap: _navigateToHref,
         ),

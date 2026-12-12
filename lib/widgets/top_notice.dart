@@ -22,63 +22,46 @@ class TopNotice {
     if (overlay == null) {
       return;
     }
-    _dismissTimer?.cancel();
-    _removeCurrent();
+    _remove(_currentEntry);
     late final OverlayEntry entry;
+    void dismiss() => _remove(entry);
     entry = OverlayEntry(
-      builder: (BuildContext overlayContext) {
-        return _TopNoticeBubble(
-          message: trimmedMessage,
-          tone: tone,
-          onDismissed: () {
-            if (identical(_currentEntry, entry)) {
-              _dismissTimer?.cancel();
-              _dismissTimer = null;
-              _currentEntry = null;
-            }
-            entry.remove();
-          },
-        );
-      },
+      builder: (_) => _TopNoticeBubble(
+        message: trimmedMessage,
+        tone: tone,
+        onDismissed: dismiss,
+      ),
     );
     _currentEntry = entry;
     overlay.insert(entry);
-    _dismissTimer = Timer(duration, () {
-      if (identical(_currentEntry, entry)) {
-        _currentEntry = null;
-        _dismissTimer = null;
-      }
-      entry.remove();
-    });
+    _dismissTimer = Timer(duration, dismiss);
   }
 
-  static void _removeCurrent() {
-    final OverlayEntry? currentEntry = _currentEntry;
+  static void _remove(OverlayEntry? entry) {
+    if (entry == null || !identical(_currentEntry, entry)) return;
+    _dismissTimer?.cancel();
+    _dismissTimer = null;
     _currentEntry = null;
-    currentEntry?.remove();
+    entry.remove();
   }
 
   static TopNoticeTone toneForMessage(String message) {
-    final String normalized = message.trim().toLowerCase();
-    if (normalized.isEmpty) {
-      return TopNoticeTone.info;
-    }
-    if (normalized.contains('失败') ||
-        normalized.contains('异常') ||
-        normalized.contains('错误') ||
-        normalized.contains('失效') ||
-        normalized.contains('不可用')) {
+    if (message.contains('失败') ||
+        message.contains('异常') ||
+        message.contains('错误') ||
+        message.contains('失效') ||
+        message.contains('不可用')) {
       return TopNoticeTone.error;
     }
-    if (normalized.contains('警告') ||
-        normalized.contains('稍后') ||
-        normalized.contains('阻止')) {
+    if (message.contains('警告') ||
+        message.contains('稍后') ||
+        message.contains('阻止')) {
       return TopNoticeTone.warning;
     }
-    if (normalized.contains('已') ||
-        normalized.contains('完成') ||
-        normalized.contains('恢复') ||
-        normalized.contains('继续')) {
+    if (message.contains('已') ||
+        message.contains('完成') ||
+        message.contains('恢复') ||
+        message.contains('继续')) {
       return TopNoticeTone.success;
     }
     return TopNoticeTone.info;

@@ -89,12 +89,10 @@ class _CroppedWallpaperImageState extends State<CroppedWallpaperImage> {
 
   void _resolveImage() {
     _detachStream();
-    setState(() {
-      _image?.dispose();
-      _image = null;
-      _failed = false;
-      _replaceBlurred(null, null);
-    });
+    _image?.dispose();
+    _image = null;
+    _failed = false;
+    _replaceBlurred(null, null);
     final ImageStream stream = wallpaperImageProvider(
       widget.path,
     ).resolve(ImageConfiguration.empty);

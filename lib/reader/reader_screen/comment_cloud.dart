@@ -1,14 +1,24 @@
 part of '../reader_screen.dart';
 
 extension _ReaderCommentCloud on ReaderScreenState {
+  static const _messageStyle = TextStyle(
+    fontSize: 12,
+    fontWeight: FontWeight.w700,
+    height: 1.25,
+  );
+  static const double _avatarSize = 22;
+  static const double _avatarStep = _avatarSize - 8;
+
   Widget _buildReaderCommentComposer(
     BuildContext context,
     ReaderPageData page,
   ) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    final SiteSession session = _controller.session;
-    final bool isAuthenticated =
-        session.isAuthenticated && (session.token ?? '').isNotEmpty;
+    final bool isAuthenticated = _controller.session.isAuthenticated;
+    final border = OutlineInputBorder(
+      borderRadius: BorderRadius.circular(16),
+      borderSide: BorderSide(color: colorScheme.outlineVariant),
+    );
     final Widget actionButton = isAuthenticated
         ? FilledButton(
             onPressed: _controller.isCommentSubmitting
@@ -47,16 +57,9 @@ extension _ReaderCommentCloud on ReaderScreenState {
             hintText: isAuthenticated ? '说点什么...' : '登录后评论',
             filled: true,
             fillColor: colorScheme.surface,
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: colorScheme.outlineVariant),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
-              borderSide: BorderSide(color: colorScheme.outlineVariant),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(16),
+            border: border,
+            enabledBorder: border,
+            focusedBorder: border.copyWith(
               borderSide: BorderSide(color: colorScheme.primary, width: 1.2),
             ),
             contentPadding: const EdgeInsets.fromLTRB(12, 10, 90, 12),
@@ -161,10 +164,10 @@ extension _ReaderCommentCloud on ReaderScreenState {
         for (int offset = 0; offset < span; offset++) {
           top = math.max(top, skyline[start + offset]);
         }
-        if (top < bestTop - 0.5 ||
-            ((top - bestTop).abs() < 0.5 && start < bestStart)) {
+        if (top < bestTop - 0.5) {
           bestTop = top;
           bestStart = start;
+          if (bestTop == 0) break;
         }
       }
       final double left = bestStart * slotWidth;
@@ -200,38 +203,23 @@ extension _ReaderCommentCloud on ReaderScreenState {
     const double horizontalPadding = 12;
     const double verticalPadding = 10;
     const double avatarGap = 5;
-    final double avatarWidth = _readerCommentAvatarStackWidth(cluster.count);
-    final TextScaler textScaler = MediaQuery.textScalerOf(context);
-    final InlineSpan textSpan = TextSpan(
-      style: const TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w700,
-        height: 1.25,
-      ),
-      text: cluster.message,
-    );
-    final TextPainter naturalPainter = TextPainter(
-      text: textSpan,
+    final double avatarWidth = _readerCommentAvatarStackWidth(cluster);
+    final TextPainter painter = TextPainter(
+      text: TextSpan(style: _messageStyle, text: cluster.message),
       textDirection: Directionality.of(context),
-      textScaler: textScaler,
+      textScaler: MediaQuery.textScalerOf(context),
     )..layout();
     final double bubbleWidth =
-        (naturalPainter.width + horizontalPadding + avatarWidth + avatarGap)
+        (painter.width + horizontalPadding + avatarWidth + avatarGap)
             .clamp(minBubbleWidth, maxBubbleWidth)
             .toDouble();
-    naturalPainter.dispose();
-    final TextPainter painter =
-        TextPainter(
-          text: textSpan,
-          textDirection: Directionality.of(context),
-          textScaler: textScaler,
-        )..layout(
-          maxWidth: math.max(
-            18,
-            bubbleWidth - horizontalPadding - avatarWidth - avatarGap,
-          ),
-        );
-    final double contentHeight = math.max(22, painter.height);
+    painter.layout(
+      maxWidth: math.max(
+        18,
+        bubbleWidth - horizontalPadding - avatarWidth - avatarGap,
+      ),
+    );
+    final double contentHeight = math.max(_avatarSize, painter.height);
     painter.dispose();
     return ReaderCommentBubbleMetrics(
       width: bubbleWidth,
@@ -257,11 +245,8 @@ extension _ReaderCommentCloud on ReaderScreenState {
         ThemeData.estimateBrightnessForColor(backgroundColor) == Brightness.dark
         ? Colors.white
         : colorScheme.onSurface;
-    final TextStyle messageStyle = TextStyle(
+    final TextStyle messageStyle = _messageStyle.copyWith(
       color: foregroundColor,
-      fontSize: 12,
-      fontWeight: FontWeight.w700,
-      height: 1.25,
     );
     return SizedBox(
       width: width,
@@ -292,38 +277,29 @@ extension _ReaderCommentCloud on ReaderScreenState {
     );
   }
 
-  double _readerCommentAvatarStackWidth(int count) {
-    const double avatarSize = 22;
-    const double overlap = 8;
-    final int visibleCount = math.max(1, math.min(3, count));
-    return avatarSize + (visibleCount - 1) * (avatarSize - overlap);
+  double _readerCommentAvatarStackWidth(ReaderCommentCluster cluster) {
+    return _avatarSize + (cluster.avatarUrls.length - 1) * _avatarStep;
   }
 
   Widget _buildReaderCommentAvatarStack(
     ReaderCommentCluster cluster,
     Color foregroundColor,
   ) {
-    const double avatarSize = 22;
-    const double overlap = 8;
-    final int visibleCount = math.max(1, math.min(3, cluster.count));
-    final double step = avatarSize - overlap;
+    final int visibleCount = cluster.avatarUrls.length;
     return SizedBox(
-      width: _readerCommentAvatarStackWidth(cluster.count),
-      height: avatarSize,
+      width: _readerCommentAvatarStackWidth(cluster),
+      height: _avatarSize,
       child: Stack(
         clipBehavior: Clip.none,
         children: List<Widget>.generate(visibleCount, (int index) {
           final bool isOverflowAvatar =
               cluster.hasOverflowAvatars && index == visibleCount - 1;
-          final String avatarUrl = index < cluster.avatarUrls.length
-              ? cluster.avatarUrls[index]
-              : '';
           return Positioned(
-            left: index * step,
+            left: index * _avatarStep,
             top: 0,
             child: SizedBox(
-              width: avatarSize,
-              height: avatarSize,
+              width: _avatarSize,
+              height: _avatarSize,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
@@ -335,7 +311,7 @@ extension _ReaderCommentCloud on ReaderScreenState {
                 child: Stack(
                   fit: StackFit.expand,
                   children: <Widget>[
-                    _buildReaderCommentAvatar(avatarUrl),
+                    _buildReaderCommentAvatar(cluster.avatarUrls[index]),
                     if (isOverflowAvatar)
                       ClipOval(
                         child: ColoredBox(
@@ -364,27 +340,23 @@ extension _ReaderCommentCloud on ReaderScreenState {
   }
 
   Widget _buildReaderCommentAvatar(String avatarUrl) {
-    if (avatarUrl.trim().isEmpty) {
-      return const CircleAvatar(
-        radius: 11,
-        child: Icon(Icons.person_rounded, size: 13),
-      );
-    }
+    const fallback = CircleAvatar(
+      radius: _avatarSize / 2,
+      child: Icon(Icons.person_rounded, size: 13),
+    );
+    if (avatarUrl.trim().isEmpty) return fallback;
+    final pixels = (_avatarSize * MediaQuery.devicePixelRatioOf(context))
+        .ceil();
     return ClipOval(
       child: CachedNetworkImage(
         imageUrl: avatarUrl,
-        memCacheWidth: (22 * MediaQuery.devicePixelRatioOf(context)).ceil(),
-        memCacheHeight: (22 * MediaQuery.devicePixelRatioOf(context)).ceil(),
-        width: 22,
-        height: 22,
+        memCacheWidth: pixels,
+        memCacheHeight: pixels,
+        width: _avatarSize,
+        height: _avatarSize,
         fit: BoxFit.cover,
         cacheManager: AppImageCaches.readerCache,
-        errorWidget: (BuildContext context, String url, Object error) {
-          return const CircleAvatar(
-            radius: 11,
-            child: Icon(Icons.person_rounded, size: 13),
-          );
-        },
+        errorWidget: (context, url, error) => fallback,
       ),
     );
   }

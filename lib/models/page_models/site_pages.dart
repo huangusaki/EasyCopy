@@ -187,6 +187,7 @@ class DetailPageData extends SitePage {
     required this.chapters,
     this.comicId = '',
     this.isCollected = false,
+    this.isDownloadedCatalog = false,
   }) : super(type: SitePageType.detail);
 
   factory DetailPageData.fromJson(Map<String, Object?> json) {
@@ -214,6 +215,7 @@ class DetailPageData extends SitePage {
       chapters: _readList<ChapterData>(json, 'chapters', ChapterData.fromJson),
       comicId: _stringValue(json['comicId']),
       isCollected: _boolValue(json['isCollected']),
+      isDownloadedCatalog: _boolValue(json['isDownloadedCatalog']),
     );
   }
 
@@ -230,10 +232,15 @@ class DetailPageData extends SitePage {
   final List<ChapterData> chapters;
   final String comicId;
   final bool isCollected;
+  final bool isDownloadedCatalog;
 
   late final List<ChapterData> allChapters = chapters.isNotEmpty
       ? chapters
       : _uniqueGroupChapters();
+
+  late final Set<String> siteChapterIds = isDownloadedCatalog
+      ? const <String>{}
+      : ({for (final chapter in allChapters) chapter.siteId}..remove(''));
 
   List<ChapterData> _uniqueGroupChapters() {
     final seen = <String>{};
@@ -307,6 +314,7 @@ class DetailPageData extends SitePage {
       chapters: chapters ?? this.chapters,
       comicId: comicId ?? this.comicId,
       isCollected: isCollected ?? this.isCollected,
+      isDownloadedCatalog: isDownloadedCatalog,
     );
   }
 
@@ -336,6 +344,7 @@ class DetailPageData extends SitePage {
             .toList(),
       'comicId': comicId,
       'isCollected': isCollected,
+      if (isDownloadedCatalog) 'isDownloadedCatalog': true,
     };
   }
 }
