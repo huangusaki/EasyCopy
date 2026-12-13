@@ -238,7 +238,9 @@ class AppScrollState {
       return;
     }
 
-    standardScrollController.jumpTo(clampedOffset);
+    if (standardScrollController.offset != clampedOffset) {
+      standardScrollController.jumpTo(clampedOffset);
+    }
     _finishRestore(ticket);
     tabSessionStore.updateScroll(tabIndex, routeKey, clampedOffset);
   }

@@ -165,7 +165,6 @@ class ReaderScreenState extends State<ReaderScreen> {
   void dispose() {
     _settingsSheetScrollController.dispose();
     _controller.dispose();
-    unawaited(_controller.restoreDefaultEnvironment());
     super.dispose();
   }
 

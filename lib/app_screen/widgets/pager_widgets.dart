@@ -109,7 +109,7 @@ class _PagerIndicatorChip extends StatelessWidget {
                 current,
                 style: TextStyle(
                   fontSize: 14,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w600,
                   color: colorScheme.onSecondaryContainer,
                   height: 1,
                 ),
@@ -225,7 +225,7 @@ class _PagerJumpSheetState extends State<_PagerJumpSheet> {
                   '跳转到指定页',
                   style: TextStyle(
                     fontSize: 18,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w700,
                     color: colorScheme.onSurface,
                   ),
                 ),
@@ -309,7 +309,7 @@ class _PagerJumpSheetState extends State<_PagerJumpSheet> {
                   ],
                   style: TextStyle(
                     fontSize: 16,
-                    fontWeight: FontWeight.w800,
+                    fontWeight: FontWeight.w600,
                     color: colorScheme.onSurface,
                   ),
                   decoration: InputDecoration(
@@ -336,7 +336,7 @@ class _PagerJumpSheetState extends State<_PagerJumpSheet> {
                   icon: const Icon(Icons.arrow_forward_rounded, size: 18),
                   label: const Text(
                     '前往',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
                   ),
                   style: FilledButton.styleFrom(
                     padding: const EdgeInsets.symmetric(horizontal: 22),
@@ -398,7 +398,7 @@ class _PagerStepButton extends StatelessWidget {
                     Text(
                       label!,
                       style: TextStyle(
-                        fontWeight: FontWeight.w800,
+                        fontWeight: FontWeight.w600,
                         fontSize: 12,
                         color: foreground,
                       ),

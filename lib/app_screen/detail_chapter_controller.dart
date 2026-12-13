@@ -175,7 +175,7 @@ class DetailChapterController {
     List<ChapterData> chapters,
     String lastRead,
     SliverConstraints constraints,
-    SliverGridDelegateWithFixedCrossAxisCount delegate,
+    SliverGridDelegate delegate,
     ScrollController scroll,
   ) {
     if (lastRead.isEmpty) return;

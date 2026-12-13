@@ -74,6 +74,7 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
           }
           setState(() {
             _isLoading = state == LoadingState.loading;
+            if (_isLoading) _errorMessage = '';
           });
           if (state == LoadingState.navigationCompleted) {
             unawaited(captureWebViewLogin(context, controller.executeScript));
@@ -81,13 +82,13 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
         }),
       );
       subscriptions.add(
-        controller.onLoadError.listen((WebErrorStatus error) {
+        controller.onLoadError.listen((_) {
           if (!mounted) {
             return;
           }
           setState(() {
             _isLoading = false;
-            _errorMessage = '网页登录加载失败';
+            _errorMessage = '登录页面加载失败';
           });
         }),
       );
@@ -100,16 +101,14 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
         _subscriptions.addAll(subscriptions);
         _isInitializing = false;
       });
-    } catch (error) {
+    } catch (_) {
       if (!mounted) {
         return;
       }
       setState(() {
         _isInitializing = false;
         _isLoading = false;
-        _errorMessage = error is DesktopWebViewUnavailableException
-            ? error.message
-            : '网页登录不可用';
+        _errorMessage = '网页登录不可用';
       });
     } finally {
       if (!identical(_controller, controller)) {
@@ -128,7 +127,6 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
-    final ColorScheme colorScheme = theme.colorScheme;
     final WebviewController? controller = _controller;
     return Scaffold(
       appBar: AppBar(
@@ -150,9 +148,9 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
       ),
       body: Stack(
         children: <Widget>[
-          if (controller != null)
+          if (controller != null && _errorMessage.isEmpty)
             Positioned.fill(child: Webview(controller))
-          else
+          else if (_errorMessage.isNotEmpty)
             Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 360),
@@ -161,17 +159,11 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: <Widget>[
-                      Icon(
-                        Icons.web_asset_off_rounded,
-                        size: 42,
-                        color: colorScheme.error,
-                      ),
-                      const SizedBox(height: 14),
                       Text(
-                        _errorMessage.isEmpty ? '网页登录准备中' : _errorMessage,
+                        _errorMessage,
                         textAlign: TextAlign.center,
                         style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                       const SizedBox(height: 16),

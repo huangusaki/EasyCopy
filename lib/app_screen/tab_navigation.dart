@@ -426,6 +426,7 @@ extension _AppScreenTabNavigation on _AppScreenState {
         );
     if (!reset && entry.page != null && !refreshProfile) {
       _activateRestoredPrimaryTab(index, entry);
+      if (profile) _refreshCachedContinueReading().ignore();
       if (!profile ||
           AppConfig.profileSubviewForUri(targetUri).showsCollections) {
         unawaited(_revalidateRestoredTabIfStale(index, targetUri));

@@ -1,6 +1,29 @@
 part of '../app_screen.dart';
 
 extension _AppScreenProfileSections on _AppScreenState {
+  Future<void> _refreshCachedContinueReading() async {
+    final page = _page;
+    if (page is! ProfilePageData ||
+        AppConfig.profileSubviewForUri(_currentUri) != ProfileSubview.root) {
+      return;
+    }
+    final latest = await _services.localLibraryStore.latestContinueReading(
+      LocalLibraryStore.continueReadingScope,
+    );
+    if (!mounted || !identical(page, _page) || latest == null) return;
+    final previous = page.continueReading;
+    if (previous?.chapterHref == latest.chapterHref &&
+        previous?.visitedAt == latest.visitedAt) {
+      return;
+    }
+    _mutateSessionState(() {
+      _tabSessionStore.updateCurrent(
+        _nav.selectedIndex,
+        (entry) => entry.copyWith(page: page.copyWith(continueReading: latest)),
+      );
+    });
+  }
+
   List<Widget> _buildProfileSections(ProfilePageData page) {
     final ProfileSubview view = AppConfig.profileSubviewForUri(_currentUri);
     final bool failed =
@@ -50,11 +73,19 @@ extension _AppScreenProfileSections on _AppScreenState {
               onAuthenticate: _openAuthFlow,
               onLogout: _logout,
               onOpenComic: _navigateToHref,
-              onOpenHistory: (ProfileHistoryItem item) {
-                final String targetHref = item.chapterHref.isNotEmpty
-                    ? item.chapterHref
-                    : item.comicHref;
-                _navigateToHref(targetHref);
+              onOpenHistory: (item) => unawaited(
+                _openHref(item.chapterHref, catalogHref: item.comicHref),
+              ),
+              collectionSort: _profileSortFor(_currentUri),
+              onCollectionSortChanged: (sort) {
+                unawaited(
+                  _preferencesController.setProfileCollectionSort(sort),
+                );
+                _openProfileSubview(
+                  ProfileSubview.collections,
+                  collectionSort: sort,
+                  historyMode: NavigationIntent.preserve,
+                );
               },
               onOpenCollections: () =>
                   _openProfileSubview(ProfileSubview.collections),

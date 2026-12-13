@@ -106,7 +106,7 @@ class _SearchHistoryPanelState extends State<SearchHistoryPanel>
                               '最近搜索',
                               style: TextStyle(
                                 fontSize: 12,
-                                fontWeight: FontWeight.w800,
+                                fontWeight: FontWeight.w600,
                                 color: colors.onSurfaceVariant,
                               ),
                             ),

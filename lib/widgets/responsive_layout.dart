@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:reader/models/app_preferences.dart';
 
 const double kWideLayoutBreakpoint = 900;
@@ -64,6 +65,32 @@ int responsiveComicCrossAxisCount(
       .clamp(mobileCount, maxCount)
       .toInt();
   return count;
+}
+
+Widget responsiveSliverGrid({
+  required double spacing,
+  required SliverGrid Function(int columns, double itemWidth) builder,
+  int Function(double width)? columnCount,
+  void Function(SliverConstraints, SliverGridDelegate)? onLayout,
+}) {
+  double? layoutWidth;
+  late SliverGrid grid;
+  return SliverLayoutBuilder(
+    builder: (context, constraints) {
+      final width = constraints.crossAxisExtent;
+      if (layoutWidth != width) {
+        final columns =
+            columnCount?.call(width) ??
+            responsiveComicCrossAxisCount(context, width, spacing: spacing);
+        final itemWidth = (width - spacing * (columns - 1)) / columns;
+        if (itemWidth <= 0) return const SliverToBoxAdapter();
+        grid = builder(columns, itemWidth);
+        layoutWidth = width;
+      }
+      onLayout?.call(constraints, grid.gridDelegate);
+      return grid;
+    },
+  );
 }
 
 double wideReaderMaxWidth(BuildContext context, ReaderPageFit fit) {

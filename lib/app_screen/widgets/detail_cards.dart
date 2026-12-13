@@ -43,35 +43,44 @@ class DetailHeroCard extends StatelessWidget {
 
   Widget _buildDesktopHero(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
+    final split = usesDesktopWindowShell(context);
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _AdaptiveTitle(
+          text: page.title,
+          fontSizes: const [27, 23, 20],
+          lineHeight: 1.15,
+          color: colorScheme.onSurface,
+        ),
+        ..._buildTitleMeta(context),
+        ..._buildDetails(wide: !split),
+      ],
+    );
+    final cover = _HoverFloatCover(coverUrl: page.coverUrl);
     return ClipRRect(
       borderRadius: BorderRadius.circular(28),
       child: Stack(
         children: <Widget>[
           Positioned.fill(child: _BlurredCoverBanner(coverUrl: page.coverUrl)),
           Padding(
-            padding: const EdgeInsets.all(26),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                _HoverFloatCover(coverUrl: page.coverUrl),
-                const SizedBox(width: 26),
-                Expanded(
-                  child: Column(
+            padding: EdgeInsets.all(split ? 20 : 26),
+            child: split
+                ? Column(
+                    spacing: 18,
+                    children: [
+                      SizedBox(width: 156, child: cover),
+                      info,
+                    ],
+                  )
+                : Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: <Widget>[
-                      _AdaptiveTitle(
-                        text: page.title,
-                        fontSizes: const <double>[27, 23, 20],
-                        lineHeight: 1.15,
-                        color: colorScheme.onSurface,
-                      ),
-                      ..._buildTitleMeta(context),
-                      ..._buildDetails(wide: true),
+                    spacing: 26,
+                    children: [
+                      cover,
+                      Expanded(child: info),
                     ],
                   ),
-                ),
-              ],
-            ),
           ),
         ],
       ),
@@ -237,14 +246,16 @@ class DetailHeroCard extends StatelessWidget {
               color: colorScheme.onPrimaryContainer,
             ),
             const SizedBox(width: 5),
-            Text(
-              ChineseConverter.instance.convert(label),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: colorScheme.onPrimaryContainer,
+            Flexible(
+              child: Text(
+                ChineseConverter.instance.convert(label),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: colorScheme.onPrimaryContainer,
+                ),
               ),
             ),
           ],
@@ -327,7 +338,7 @@ class _AdaptiveTitle extends StatelessWidget {
           TextStyle(
             fontSize: fontSize,
             height: lineHeight,
-            fontWeight: FontWeight.w900,
+            fontWeight: FontWeight.w700,
             color: color,
           ),
         );
@@ -478,11 +489,7 @@ class ChapterGrid extends StatelessWidget {
   final Set<String> downloadedChapterPathKeys;
   final Set<String> visitedChapterPathKeys;
   final String lastReadChapterPathKey;
-  final void Function(
-    SliverConstraints constraints,
-    SliverGridDelegateWithFixedCrossAxisCount delegate,
-  )?
-  onLayout;
+  final void Function(SliverConstraints, SliverGridDelegate)? onLayout;
 
   @override
   Widget build(BuildContext context) {
@@ -502,38 +509,27 @@ class ChapterGrid extends StatelessWidget {
     final Color tileColor = colorScheme.brightness == Brightness.light
         ? colorScheme.surfaceContainerLowest
         : colorScheme.surfaceContainerHighest;
-    // 已缓存的底色跟着对勾图标走 success 色，之前的 primaryContainer 和状态本身没关系。
-    final Color downloadedTileColor = Color.alphaBlend(
-      downloadedColor.withValues(alpha: 0.12),
-      tileColor,
-    );
-    return SliverLayoutBuilder(
-      builder: (context, constraints) {
-        final maxWidth = constraints.crossAxisExtent;
-        final bool isWideLayout = usesWideLayout(context);
-        final int crossAxisCount = responsiveComicCrossAxisCount(
-          context,
-          maxWidth,
-          minItemWidth: 132,
-          spacing: 10,
-          maxCount: 6,
-        );
+    const spacing = 10.0;
+    const minWidth = 124.0;
+    final rowHeight = MediaQuery.textScalerOf(context).scale(13) * 1.1 + 32;
+    return responsiveSliverGrid(
+      spacing: spacing,
+      columnCount: (width) =>
+          ((width + spacing) / (minWidth + spacing)).floor().clamp(3, 6),
+      onLayout: onLayout,
+      builder: (crossAxisCount, _) {
         final delegate = SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: crossAxisCount,
-          crossAxisSpacing: 10,
-          mainAxisSpacing: 10,
-          childAspectRatio: isWideLayout ? 2.6 : 2.0,
+          crossAxisSpacing: spacing,
+          mainAxisSpacing: spacing,
+          mainAxisExtent: rowHeight,
         );
-        onLayout?.call(constraints, delegate);
         return SliverGrid.builder(
           gridDelegate: delegate,
           itemCount: chapters.length,
           itemBuilder: (context, index) {
             final ChapterData chapter = chapters[index];
-            final Uri? chapterUri = Uri.tryParse(chapter.href);
-            final String chapterPathKey = chapterUri == null
-                ? ''
-                : Uri(path: chapterUri.path).toString();
+            final chapterPathKey = UriKeys.pathKey(chapter.href);
             final bool isDownloaded = downloadedChapterPathKeys.contains(
               chapterPathKey,
             );
@@ -556,16 +552,10 @@ class ChapterGrid extends StatelessWidget {
                       ? lastReadColor
                       : isVisited
                       ? colorScheme.primaryContainer
-                      : isDownloaded
-                      ? downloadedTileColor
                       : tileColor,
                   borderRadius: BorderRadius.circular(14),
                   border: isLastRead
                       ? Border.all(color: lastReadBorderColor, width: 1.2)
-                      : isDownloaded
-                      ? Border.all(
-                          color: downloadedColor.withValues(alpha: 0.72),
-                        )
                       : isVisited
                       ? Border.all(
                           color: colorScheme.primary.withValues(alpha: 0.45),
@@ -587,7 +577,7 @@ class ChapterGrid extends StatelessWidget {
                         style: TextStyle(
                           fontSize: 13,
                           height: 1.1,
-                          fontWeight: FontWeight.w800,
+                          fontWeight: FontWeight.w600,
                           color: isLastRead
                               ? onLastReadColor
                               : isVisited
@@ -596,27 +586,12 @@ class ChapterGrid extends StatelessWidget {
                         ),
                       ),
                     ),
-                    if (isLastRead || isDownloaded) ...<Widget>[
+                    if (isDownloaded) ...<Widget>[
                       const SizedBox(width: 4),
-                      Column(
-                        mainAxisSize: MainAxisSize.min,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: <Widget>[
-                          if (isLastRead)
-                            Icon(
-                              Icons.bookmark_rounded,
-                              size: 13,
-                              color: onLastReadColor,
-                            ),
-                          if (isDownloaded) ...<Widget>[
-                            if (isLastRead) const SizedBox(height: 3),
-                            Icon(
-                              Icons.check_circle_rounded,
-                              size: 13,
-                              color: downloadedColor,
-                            ),
-                          ],
-                        ],
+                      Icon(
+                        Icons.check_circle_rounded,
+                        size: 14,
+                        color: isLastRead ? onLastReadColor : downloadedColor,
                       ),
                     ],
                   ],

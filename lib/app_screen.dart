@@ -7,6 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:http/http.dart' show ClientException;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:reader/app_screen/dependencies.dart';
 import 'package:reader/app_screen/detail_chapter_controller.dart';
@@ -47,6 +48,7 @@ import 'package:reader/services/download_queue_store.dart';
 import 'package:reader/services/download_storage_service.dart';
 import 'package:reader/services/frame_jank_logger.dart';
 import 'package:reader/services/host_manager.dart';
+import 'package:reader/services/key_value_store.dart';
 import 'package:reader/services/local_comic.dart';
 import 'package:reader/services/local_library_store.dart';
 import 'package:reader/services/navigation_request_guard.dart';
@@ -55,8 +57,9 @@ import 'package:reader/services/page_repository.dart';
 import 'package:reader/services/primary_tab_session_store.dart';
 import 'package:reader/services/rank_filter_selection.dart';
 import 'package:reader/services/reader_navigation_repairer.dart';
-import 'package:reader/services/reader_platform_bridge.dart';
 import 'package:reader/services/site_api_client.dart';
+import 'package:reader/services/site_html_page_loader.dart';
+import 'package:reader/services/site_html_page_parser.dart';
 import 'package:reader/services/site_page_source.dart';
 import 'package:reader/services/site_reachability.dart';
 import 'package:reader/services/site_session.dart';
@@ -131,6 +134,7 @@ class AppScreen extends StatefulWidget {
 
 class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   bool _archiveDialogOpen = false;
+  bool _resumed = true;
   WebViewController? _controller;
   WebViewController? _downloadController;
   late final AppPreferencesController _preferencesController;
@@ -282,6 +286,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _readerServices.platformBridge.syncPresentation(null);
     _reachability.stop();
     WidgetsBinding.instance.removeObserver(this);
     _preferencesController.removeListener(_handlePreferencesChanged);
@@ -310,26 +315,18 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) {
+    final wasResumed = _resumed;
+    _resumed = state == AppLifecycleState.resumed;
+    if (_resumed) {
       unawaited(DisplayModeService.requestHighRefreshRate());
       if (_shell.bootstrapReady) _reachability.start();
       return;
     }
     if (state != AppLifecycleState.inactive) _reachability.stop();
-    switch (state) {
-      case AppLifecycleState.inactive:
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.paused:
-      case AppLifecycleState.detached:
-        unawaited(
-          _ui.readerScreenKey.currentState?.controller
-                  .flushProgressPersistence() ??
-              Future<void>.value(),
-        );
-        return;
-      // 上方已处理 resumed。
-      case AppLifecycleState.resumed:
-        return;
+    if (wasResumed) {
+      unawaited(
+        _ui.readerScreenKey.currentState?.controller.flushProgressPersistence(),
+      );
     }
   }
 
@@ -455,41 +452,26 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
       if (!mounted) {
         return;
       }
-      final SitePage? page = _page;
-      final bool stillReaderRoute =
-          page is ReaderPageData || isReaderChapterUri(_currentUri);
-      if (stillReaderRoute && _ui.readerShortcutFocusNode.canRequestFocus) {
+      if (_isReaderRoute && _ui.readerShortcutFocusNode.canRequestFocus) {
         _ui.readerShortcutFocusNode.requestFocus();
       }
     });
   }
 
-  /// 桌面端全屏归外壳按路由管，而不是跟着 [ReaderScreen] 的生死走。
-  ///
-  /// 切章时阅读器会被卸载去渲染加载页，它 dispose 里的 restoreDefaultPresentation
-  /// 会把窗口退出全屏，新章节挂载后再进一次——看起来就是全屏闪断。这里在真正
-  /// 离开阅读器路由时才放行退出。
-  void _syncDesktopReaderFullscreenRetention(bool isReaderRoute) {
-    if (!PlatformCapabilities.isDesktop) {
-      return;
-    }
-    final ReaderPlatformBridge bridge = ReaderPlatformBridge.instance;
-    if (bridge.retainDesktopFullscreen == isReaderRoute) {
-      return;
-    }
-    bridge.retainDesktopFullscreen = isReaderRoute;
-    if (!isReaderRoute) {
-      unawaited(bridge.restoreDefaultPresentation());
-    }
-  }
+  bool get _isReaderRoute =>
+      _isReaderMode ||
+      (_errorMessage == null && isReaderChapterUri(_currentUri));
 
   @override
   Widget build(BuildContext context) {
     final SitePage? page = _page;
-    final bool isReaderRoute =
-        page is ReaderPageData || isReaderChapterUri(_currentUri);
+    final bool isReaderRoute = _isReaderRoute;
     _syncDesktopReaderShortcutFocus(isReaderRoute);
-    _syncDesktopReaderFullscreenRetention(isReaderRoute);
+    if (page is ReaderPageData || !isReaderRoute) {
+      _readerServices.platformBridge.syncPresentation(
+        isReaderRoute ? _preferencesController.readerPreferences : null,
+      );
+    }
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (bool didPop, Object? result) async {
@@ -566,7 +548,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
                           ),
                         ),
                       )
-                    : isReaderChapterUri(_currentUri) && _errorMessage == null
+                    : isReaderRoute
                     ? KeyedSubtree(
                         key: const ValueKey<String>('reader-loading'),
                         child: _buildReaderLoadingScreen(context),

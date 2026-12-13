@@ -247,6 +247,7 @@ class _LibraryCard extends StatelessWidget {
     required this.item,
     required this.onTap,
     this.onLongPress,
+    this.longPressLabel,
   });
 
   static const double _titleFontSize = 14;
@@ -276,11 +277,14 @@ class _LibraryCard extends StatelessWidget {
   final ComicCardData item;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final String? longPressLabel;
 
   @override
   Widget build(BuildContext context) {
     final TextScaler textScaler = MediaQuery.textScalerOf(context);
     return ComicCardInk(
+      item: item,
+      longPressLabel: longPressLabel,
       onTap: onTap,
       onLongPress: onLongPress,
       child: Column(
@@ -302,7 +306,7 @@ class _LibraryCard extends StatelessWidget {
               style: const TextStyle(
                 fontSize: _titleFontSize,
                 height: _lineHeight,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -373,21 +377,21 @@ class _HistoryTile extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       fontSize: 15,
-                      fontWeight: FontWeight.w900,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                  if (item.chapterLabel.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
-                    Text(
-                      ChineseConverter.instance.convert(item.chapterLabel),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colorScheme.onSurface.withValues(alpha: 0.76),
-                        fontWeight: FontWeight.w700,
-                      ),
+                  const SizedBox(height: 8),
+                  Text(
+                    item.chapterLabel.trim().isEmpty
+                        ? '继续阅读'
+                        : '继续阅读 · ${ChineseConverter.instance.convert(item.chapterLabel.trim())}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: colorScheme.primary,
+                      fontWeight: FontWeight.w600,
                     ),
-                  ],
+                  ),
                   if (item.visitedAt.isNotEmpty) ...<Widget>[
                     const SizedBox(height: 6),
                     Text(

@@ -80,14 +80,23 @@ Future<List<ChapterData>?> showDetailChapterDownloadPicker({
   required String Function(String href) chapterPathKey,
 }) {
   final chapters = page.allChapters;
+  final selectedKeys = <String>{};
+  final keys = chapters.map((chapter) => chapterPathKey(chapter.href));
   return showModalBottomSheet<List<ChapterData>>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
     builder: (BuildContext context) {
-      final Set<String> selectedKeys = <String>{};
       return StatefulBuilder(
         builder: (BuildContext context, StateSetter setModalState) {
+          void select(Iterable<String> selection) {
+            setModalState(() {
+              selectedKeys
+                ..clear()
+                ..addAll(selection);
+            });
+          }
+
           List<ChapterData> selectedChapterValues() {
             return chapters
                 .where(
@@ -104,36 +113,28 @@ Future<List<ChapterData>?> showDetailChapterDownloadPicker({
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
                 child: Column(
                   children: <Widget>[
-                    Row(
+                    const Text(
+                      '选择要缓存的章节',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Wrap(
+                      alignment: WrapAlignment.center,
                       children: <Widget>[
-                        const Expanded(
-                          child: Text(
-                            '选择要缓存的章节',
-                            style: TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
                         TextButton(
-                          onPressed: () {
-                            setModalState(() {
-                              selectedKeys
-                                ..clear()
-                                ..addAll(
-                                  chapters.map(
-                                    (ChapterData chapter) =>
-                                        chapterPathKey(chapter.href),
-                                  ),
-                                );
-                            });
-                          },
+                          onPressed: () => select(keys),
                           child: const Text('全选'),
                         ),
                         TextButton(
-                          onPressed: () {
-                            setModalState(selectedKeys.clear);
-                          },
+                          onPressed: () => select(
+                            keys.where((key) => !downloadedKeys.contains(key)),
+                          ),
+                          child: const Text('选择未缓存'),
+                        ),
+                        TextButton(
+                          onPressed: () => select(const []),
                           child: const Text('清空'),
                         ),
                       ],

@@ -220,7 +220,7 @@ class _WallpaperCropEditorPageState extends State<WallpaperCropEditorPage> {
                 '完成',
                 style: TextStyle(
                   color: colorScheme.primary,
-                  fontWeight: FontWeight.w800,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),

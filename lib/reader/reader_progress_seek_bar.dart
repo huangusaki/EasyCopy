@@ -82,7 +82,7 @@ class _ReaderProgressSeekBarState extends State<ReaderProgressSeekBar> {
     final TextStyle numberStyle = TextStyle(
       color: colorScheme.onSurface.withValues(alpha: 0.76),
       fontSize: 12,
-      fontWeight: FontWeight.w800,
+      fontWeight: FontWeight.w600,
     );
     return Row(
       children: <Widget>[

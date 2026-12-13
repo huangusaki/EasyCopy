@@ -2,134 +2,104 @@
 
 part of '../widgets.dart';
 
-class RankCard extends StatelessWidget {
-  const RankCard({required this.item, required this.onTap});
+class RankRow extends StatelessWidget {
+  const RankRow({required this.item, required this.onTap, this.onPreview});
 
   final RankEntryData item;
   final VoidCallback onTap;
+  final VoidCallback? onPreview;
 
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    final IconData trendIcon;
-    final Color trendColor;
-    final String trendLabel;
-    switch (item.trend) {
-      case 'up':
-        trendIcon = Icons.trending_up_rounded;
-        trendColor = const Color(0xFF18A558);
-        trendLabel = '上升';
-      case 'down':
-        trendIcon = Icons.trending_down_rounded;
-        trendColor = const Color(0xFFD64545);
-        trendLabel = '下降';
-      default:
-        trendIcon = Icons.trending_flat_rounded;
-        trendColor = const Color(0xFF7A8494);
-        trendLabel = '持平';
-    }
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(22),
-      child: Ink(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(22),
-        ),
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final rank = int.tryParse(item.rankLabel.trim());
+    final top = rank != null && rank >= 1 && rank <= 3;
+    final (trendIcon, trendColor, trendLabel) = switch (item.trend) {
+      'up' => (
+        Icons.trending_up_rounded,
+        theme.extension<AppSemanticColors>()!.success,
+        '上升',
+      ),
+      'down' => (Icons.trending_down_rounded, colors.error, '下降'),
+      _ => (Icons.trending_flat_rounded, colors.onSurfaceVariant, '持平'),
+    };
+    final meta = TextStyle(fontSize: 12, color: colors.onSurfaceVariant);
+    return Material(
+      type: MaterialType.transparency,
+      child: ComicCardInk(
+        onTap: onTap,
+        onLongPress: onPreview,
         child: Row(
-          children: <Widget>[
+          spacing: 10,
+          children: [
             Container(
-              width: 42,
-              height: 42,
+              width: 32,
+              height: 32,
               alignment: Alignment.center,
-              decoration: BoxDecoration(
-                color: colorScheme.secondaryContainer,
-                borderRadius: BorderRadius.circular(14),
-              ),
-              child: Text(
-                ChineseConverter.instance.convert(item.rankLabel),
-                style: TextStyle(
-                  color: colorScheme.onSecondaryContainer,
-                  fontWeight: FontWeight.w900,
+              decoration: top
+                  ? BoxDecoration(
+                      color: colors.primaryContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    )
+                  : null,
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  item.rankLabel,
+                  style: TextStyle(
+                    color: top
+                        ? colors.onPrimaryContainer
+                        : colors.onSurfaceVariant,
+                    fontSize: top ? 17 : 14,
+                    fontWeight: top ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
               ),
             ),
-            const SizedBox(width: 12),
             SizedBox(
-              width: 86,
-              height: 112,
-              child: CoverImage(imageUrl: item.coverUrl, aspectRatio: 0.72),
+              width: 54,
+              child: CoverImage(
+                imageUrl: item.coverUrl,
+                aspectRatio: 0.72,
+                borderRadius: 9,
+              ),
             ),
-            const SizedBox(width: 14),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: <Widget>[
+                spacing: 4,
+                children: [
                   Text(
                     ChineseConverter.instance.convert(item.title),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 16,
-                      height: 1.2,
-                      fontWeight: FontWeight.w900,
+                      fontSize: 15,
+                      height: 1.25,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  if (item.authors.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: 8),
+                  if (item.authors.isNotEmpty)
                     Text(
                       ChineseConverter.instance.convert(item.authors),
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: colorScheme.onSurface.withValues(alpha: 0.72),
-                        fontSize: 12,
-                      ),
+                      style: meta,
                     ),
-                  ],
-                  const SizedBox(height: 10),
                   Row(
-                    children: <Widget>[
+                    spacing: 4,
+                    children: [
                       Expanded(
                         child: Text(
                           ChineseConverter.instance.convert(item.heat),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: colorScheme.onSurface.withValues(
-                              alpha: 0.78,
-                            ),
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: meta,
                         ),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 6,
-                        ),
-                        decoration: BoxDecoration(
-                          color: trendColor.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(999),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            Icon(trendIcon, size: 16, color: trendColor),
-                            const SizedBox(width: 4),
-                            Text(
-                              ChineseConverter.instance.convert(trendLabel),
-                              style: TextStyle(
-                                color: trendColor,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      Icon(trendIcon, size: 16, color: trendColor),
+                      Text(trendLabel, style: meta.copyWith(color: trendColor)),
                     ],
                   ),
                 ],

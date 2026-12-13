@@ -49,7 +49,7 @@ class _StorageSectionState extends State<_StorageSection> {
             children: <Widget>[
               const Text(
                 '缓存目录',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -194,7 +194,7 @@ class _MigrationProgressPanel extends StatelessWidget {
             children: <Widget>[
               Icon(Icons.sync_rounded, color: colorScheme.secondary),
               const SizedBox(width: 8),
-              Text(title, style: const TextStyle(fontWeight: FontWeight.w800)),
+              Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
             ],
           ),
           const SizedBox(height: 10),

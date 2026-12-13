@@ -34,7 +34,7 @@ extension _AppScreenPageSections on _AppScreenState {
                   style: TextStyle(
                     fontSize: 22,
                     height: 1.1,
-                    fontWeight: FontWeight.w900,
+                    fontWeight: FontWeight.w700,
                     color: colorScheme.onSurface,
                   ),
                 ),
@@ -76,43 +76,22 @@ extension _AppScreenPageSections on _AppScreenState {
     ];
   }
 
-  List<Widget> _buildErrorSections(BuildContext context) {
+  List<Widget> _buildErrorSections(String reason) {
     final offline = _reachability.isOffline && _currentPageUsesSite;
     return <Widget>[
-      ..._buildStandardTopContent(context),
       _hPaddedBox(
         AppSurfaceCard(
           padding: const EdgeInsets.all(24),
           child: Column(
             children: <Widget>[
-              Icon(
-                Icons.cloud_off_rounded,
-                size: 48,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(height: 14),
               Text(
-                offline ? '无网络模式' : '页面暂时无法加载',
+                offline ? _offlinePageMessage : reason,
+                textAlign: TextAlign.center,
                 style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.w800,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
-              const SizedBox(height: 10),
-              Text(_errorMessage ?? '', textAlign: TextAlign.center),
-              if (!offline) ...[
-                const SizedBox(height: 10),
-                Text(
-                  _currentUri.toString(),
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.onSurface.withValues(alpha: 0.62),
-                    fontSize: 12,
-                  ),
-                ),
-              ],
               const SizedBox(height: 20),
               Row(
                 children: <Widget>[
@@ -128,7 +107,7 @@ extension _AppScreenPageSections on _AppScreenState {
                   Expanded(
                     child: FilledButton(
                       onPressed: _retryCurrentPage,
-                      child: const Text('重新连接'),
+                      child: Text(offline ? '重新连接' : '重试'),
                     ),
                   ),
                 ],
@@ -437,34 +416,61 @@ extension _AppScreenPageSections on _AppScreenState {
         ),
       ),
     );
-    sections.add(
-      _hPaddedSliver(
-        SliverList(
-          key: ValueKey<String>(_rankListContentKey(page)),
-          delegate: SliverChildBuilderDelegate(
-            (BuildContext context, int index) {
-              final RankEntryData item = page.items[index];
-              return Padding(
-                padding: EdgeInsets.only(
-                  bottom: index == page.items.length - 1 ? 0 : 12,
-                ),
-                child: StaggerIn(
-                  key: ValueKey<String>(item.href),
-                  index: index,
+    final desktop = usesDesktopWindowShell(context);
+    final windows = Theme.of(context).platform == TargetPlatform.windows;
+    final columns = desktop ? 2 : 1;
+    Widget entry(RankEntryData item) => RankRow(
+      item: item,
+      onTap: () => _navigateToHref(item.href),
+      onPreview: windows
+          ? () => _showComicQuickPreview(
+              ComicCardData(
+                title: item.title,
+                coverUrl: item.coverUrl,
+                href: item.href,
+                subtitle: item.authors,
+                secondaryText: item.heat,
+              ),
+            )
+          : null,
+    );
+    if (page.items.isNotEmpty) {
+      sections.add(
+        _hPaddedSliver(
+          AppSliverSurface(
+            padding: const EdgeInsets.all(8),
+            sliver: SliverList.separated(
+              key: ValueKey(_rankListContentKey(page)),
+              itemCount: (page.items.length / columns).ceil(),
+              addAutomaticKeepAlives: false,
+              separatorBuilder: (_, _) =>
+                  const Divider(height: 1, indent: 8, endIndent: 8),
+              itemBuilder: (context, row) {
+                final index = row * columns;
+                final first = page.items[index];
+                return StaggerIn(
+                  key: ValueKey(first.href),
+                  index: row,
                   enabled: usesWideLayout(context),
-                  child: RankCard(
-                    item: item,
-                    onTap: () => _navigateToHref(item.href),
-                  ),
-                ),
-              );
-            },
-            childCount: page.items.length,
-            addAutomaticKeepAlives: false,
+                  child: desktop
+                      ? Row(
+                          spacing: 20,
+                          children: [
+                            Expanded(child: entry(first)),
+                            if (index + 1 < page.items.length)
+                              Expanded(child: entry(page.items[index + 1]))
+                            else
+                              const Spacer(),
+                          ],
+                        )
+                      : entry(first),
+                );
+              },
+            ),
           ),
         ),
-      ),
-    );
+      );
+    }
 
     return sections;
   }
@@ -482,106 +488,94 @@ extension _AppScreenPageSections on _AppScreenState {
       page,
       activeChapterTab,
     );
-    final List<Widget> sections = <Widget>[
-      _hPaddedBox(
-        DetailHeroCard(
-          page: page,
-          onReadNow: page.startReadingHref.isNotEmpty
-              ? () => _openDetailChapter(page, page.startReadingHref)
-              : null,
-          onDownload: local ? null : () => _showDetailDownloadPicker(page),
-          onToggleCollection: local || page.comicId.trim().isEmpty
-              ? null
-              : () => unawaited(_toggleDetailCollection(page)),
-          isCollectionBusy: _shell.busyActions.contains(ShellAction.collection),
-          onTagTap: _searchActions.submitFromCurrentStack,
-          onAuthorTap: _navigateToHref,
-        ),
-      ),
-      _hPaddedBox(const SizedBox(height: 18)),
-    ];
-
-    sections.add(
-      _hPaddedSliver(
-        AppSliverSurface(
-          sliver: SliverMainAxisGroup(
-            slivers: [
-              SliverToBoxAdapter(
-                child: chapterTabs.isEmpty
-                    ? const Text('章节还在整理中，向下刷新可重试。')
-                    : DetailChapterToolbar(
-                        tabs: chapterTabs,
-                        selectedKey: activeChapterTab?.key,
-                        isAscending: _detailChapters.sortAscending,
-                        onSelectTab: _detailChapters.selectTab,
-                        onToggleSort: visibleChapters.length > 1
-                            ? _detailChapters.toggleSortOrder
-                            : null,
-                      ),
-              ),
-              if (chapterTabs.isNotEmpty)
-                const SliverToBoxAdapter(child: SizedBox(height: 14)),
-              if (chapterTabs.isNotEmpty && visibleChapters.isEmpty)
-                const SliverToBoxAdapter(child: Text('这个分组暂时没有章节。')),
-              if (visibleChapters.isNotEmpty)
-                TweenAnimationBuilder<double>(
-                  key: ValueKey(
-                    _detailChapters.contentKey(
-                      page,
-                      activeChapterTab,
-                      visibleChapters,
-                    ),
-                  ),
-                  duration: const Duration(milliseconds: 320),
-                  curve: Curves.easeOutCubic,
-                  tween: Tween(begin: 0, end: 1),
-                  builder: (context, opacity, child) =>
-                      SliverOpacity(opacity: opacity, sliver: child),
-                  child: ChapterGrid(
-                    chapters: visibleChapters,
-                    onTap: (href) => _openDetailChapter(page, href),
-                    downloadedChapterPathKeys: downloadedChapterKeys,
-                    visitedChapterPathKeys: visitedChapterKeys,
-                    lastReadChapterPathKey: lastReadChapterPathKey,
-                    onLayout: (constraints, delegate) =>
-                        _detailChapters.scheduleAutoPosition(
-                          page,
-                          visibleChapters,
-                          lastReadChapterPathKey,
-                          constraints,
-                          delegate,
-                          _ui.standardScrollController,
-                        ),
-                  ),
-                ),
-            ],
-          ),
-        ),
+    final hero = SliverToBoxAdapter(
+      child: DetailHeroCard(
+        page: page,
+        onReadNow: page.startReadingHref.isNotEmpty
+            ? () => _openDetailChapter(page, page.startReadingHref)
+            : null,
+        onDownload: local ? null : () => _showDetailDownloadPicker(page),
+        onToggleCollection: local || page.comicId.trim().isEmpty
+            ? null
+            : () => unawaited(_toggleDetailCollection(page)),
+        isCollectionBusy: _shell.busyActions.contains(ShellAction.collection),
+        onTagTap: _searchActions.submitFromCurrentStack,
+        onAuthorTap: _navigateToHref,
       ),
     );
-    return sections;
-  }
-
-  List<Widget> _buildMessageSections(String message) {
-    return <Widget>[
-      _hPaddedBox(
-        AppSurfaceCard(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            children: <Widget>[
-              const Icon(Icons.layers_clear_rounded, size: 44),
-              const SizedBox(height: 12),
-              Text(
-                message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(height: 1.6),
+    final catalog = AppSliverSurface(
+      sliver: SliverMainAxisGroup(
+        slivers: [
+          SliverToBoxAdapter(
+            child: chapterTabs.isEmpty
+                ? const Text('章节还在整理中，向下刷新可重试。')
+                : DetailChapterToolbar(
+                    tabs: chapterTabs,
+                    selectedKey: activeChapterTab?.key,
+                    isAscending: _detailChapters.sortAscending,
+                    onSelectTab: _detailChapters.selectTab,
+                    onToggleSort: visibleChapters.length > 1
+                        ? _detailChapters.toggleSortOrder
+                        : null,
+                  ),
+          ),
+          if (chapterTabs.isNotEmpty)
+            const SliverToBoxAdapter(child: SizedBox(height: 14)),
+          if (chapterTabs.isNotEmpty && visibleChapters.isEmpty)
+            const SliverToBoxAdapter(child: Text('这个分组暂时没有章节。')),
+          if (visibleChapters.isNotEmpty)
+            TweenAnimationBuilder<double>(
+              key: ValueKey(
+                _detailChapters.contentKey(
+                  page,
+                  activeChapterTab,
+                  visibleChapters,
+                ),
               ),
-              const SizedBox(height: 18),
-              FilledButton(onPressed: _loadHome, child: const Text('回到首页')),
+              duration: const Duration(milliseconds: 320),
+              curve: Curves.easeOutCubic,
+              tween: Tween(begin: 0, end: 1),
+              builder: (context, opacity, child) =>
+                  SliverOpacity(opacity: opacity, sliver: child),
+              child: ChapterGrid(
+                chapters: visibleChapters,
+                onTap: (href) => _openDetailChapter(page, href),
+                downloadedChapterPathKeys: downloadedChapterKeys,
+                visitedChapterPathKeys: visitedChapterKeys,
+                lastReadChapterPathKey: lastReadChapterPathKey,
+                onLayout: (constraints, delegate) =>
+                    _detailChapters.scheduleAutoPosition(
+                      page,
+                      visibleChapters,
+                      lastReadChapterPathKey,
+                      constraints,
+                      delegate,
+                      _ui.standardScrollController,
+                    ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (usesDesktopWindowShell(context)) {
+      return [
+        _hPaddedSliver(
+          SliverCrossAxisGroup(
+            slivers: [
+              SliverConstrainedCrossAxis(maxExtent: 360, sliver: hero),
+              SliverPadding(
+                padding: const EdgeInsets.only(left: 18),
+                sliver: catalog,
+              ),
             ],
           ),
         ),
-      ),
+      ];
+    }
+    return [
+      _hPaddedSliver(hero),
+      const SliverToBoxAdapter(child: SizedBox(height: 18)),
+      _hPaddedSliver(catalog),
     ];
   }
 }

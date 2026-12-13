@@ -188,7 +188,7 @@ class _ThemeSwatch extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 fontSize: 12,
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w600,
                 color: colorScheme.onSurface,
               ),
             ),
@@ -586,7 +586,7 @@ class _WallpaperPreviewTile extends StatelessWidget {
               '点击选择壁纸图片',
               style: TextStyle(
                 color: colorScheme.onSurface.withValues(alpha: 0.78),
-                fontWeight: FontWeight.w800,
+                fontWeight: FontWeight.w600,
                 fontSize: 13,
               ),
             ),
@@ -676,7 +676,7 @@ class _PreviewHintChip extends StatelessWidget {
         label,
         style: const TextStyle(
           color: Colors.white,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w600,
           fontSize: 11,
           letterSpacing: 0.4,
         ),
@@ -758,7 +758,7 @@ class _WallpaperSliderRow extends StatelessWidget {
               color: labelColor,
               fontSize: 12,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-              fontWeight: FontWeight.w800,
+              fontWeight: FontWeight.w600,
             ),
           ),
         ),

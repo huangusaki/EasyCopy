@@ -148,7 +148,7 @@ class _CachedComicRow extends StatelessWidget {
                       _comicTitle(entry.comicTitle),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontWeight: FontWeight.w900),
+                      style: const TextStyle(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 4),
                     Text(

@@ -6,7 +6,6 @@ import 'package:reader/models/app_preferences.dart';
 import 'package:reader/models/chapter_comment.dart';
 import 'package:reader/models/page_models.dart';
 import 'package:reader/reader/internal/reader_book_layout.dart';
-import 'package:reader/reader/internal/reader_environment.dart';
 import 'package:reader/reader/internal/reader_restore_target.dart';
 import 'package:reader/reader/reader_controller/chapter_boundary.dart';
 import 'package:reader/reader/reader_controller/comments.dart';
@@ -132,9 +131,7 @@ class ReaderController extends ChangeNotifier {
   int _visibleImageIndex = 0;
   ReaderPosition? _lastPersistedPosition;
   ReaderPosition? _lastScheduledProgressPosition;
-  AppliedReaderEnvironment? _appliedEnvironment;
   ReaderPreferences? _lastObservedPreferences;
-  bool _presentationSyncScheduled = false;
   bool _visibleIndexUpdateQueued = false;
   bool _wide = false;
   DeferredViewportTicket? _positionTicket;
@@ -364,7 +361,7 @@ class ReaderController extends ChangeNotifier {
     scrollController.addListener(_handleScroll);
     commentScrollController.addListener(_comments.handleScroll);
     preferencesController.addListener(_handlePreferencesChanged);
-    _lastObservedPreferences = preferencesController.readerPreferences;
+    _syncReaderControls(preferences);
   }
 
   void _syncBatterySubscription() {
@@ -408,16 +405,23 @@ class ReaderController extends ChangeNotifier {
     await _persistCurrentProgress();
   }
 
-  Future<void> restoreDefaultEnvironment() async {
-    await platformBridge.restoreDefaultPresentation();
-    await platformBridge.setKeepScreenOn(false);
-    await platformBridge.setVolumePagingEnabled(false);
-    _appliedEnvironment = const AppliedReaderEnvironment.standard();
+  void _syncReaderControls(ReaderPreferences? next) {
+    final previous = _lastObservedPreferences;
+    _lastObservedPreferences = next;
+    final keepScreenOn = next?.keepScreenOn ?? false;
+    final volumePaging = next?.useVolumeKeysForPaging ?? false;
+    if ((previous?.keepScreenOn ?? false) != keepScreenOn) {
+      unawaited(platformBridge.setKeepScreenOn(keepScreenOn));
+    }
+    if ((previous?.useVolumeKeysForPaging ?? false) != volumePaging) {
+      unawaited(platformBridge.setVolumePagingEnabled(volumePaging));
+    }
   }
 
   @override
   void dispose() {
     _disposed = true;
+    _syncReaderControls(null);
     AppImageCaches.clearReaderPrefetchWindow();
     _progressDebounce?.cancel();
     _autoTurnTimer?.cancel();
@@ -605,52 +609,6 @@ class ReaderController extends ChangeNotifier {
     _restartAutoTurn();
   }
 
-  void _scheduleReaderPresentationSync() {
-    if (_presentationSyncScheduled) return;
-    _presentationSyncScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _presentationSyncScheduled = false;
-      if (_disposed) return;
-      unawaited(_applyEnvironment(_page));
-    });
-  }
-
-  Future<void> _applyEnvironment(ReaderPageData? page) async {
-    final AppliedReaderEnvironment nextEnvironment = page == null
-        ? const AppliedReaderEnvironment.standard()
-        : AppliedReaderEnvironment.reader(
-            orientation: preferences.screenOrientation,
-            fullscreen: preferences.fullscreen,
-            keepScreenOn: preferences.keepScreenOn,
-            volumePagingEnabled:
-                platformBridge.isAndroidSupported &&
-                preferences.useVolumeKeysForPaging,
-          );
-    final previous = _appliedEnvironment;
-    if (previous == nextEnvironment) return;
-    if (page == null) {
-      await restoreDefaultEnvironment();
-      return;
-    }
-    if (previous?.isReader != true ||
-        previous?.orientation != nextEnvironment.orientation ||
-        previous?.fullscreen != nextEnvironment.fullscreen) {
-      await platformBridge.applyReaderPresentation(
-        orientation: nextEnvironment.orientation,
-        fullscreen: nextEnvironment.fullscreen,
-      );
-    }
-    if (previous?.keepScreenOn != nextEnvironment.keepScreenOn) {
-      await platformBridge.setKeepScreenOn(nextEnvironment.keepScreenOn);
-    }
-    if (previous?.volumePagingEnabled != nextEnvironment.volumePagingEnabled) {
-      await platformBridge.setVolumePagingEnabled(
-        nextEnvironment.volumePagingEnabled,
-      );
-    }
-    _appliedEnvironment = nextEnvironment;
-  }
-
   void _restartAutoTurn() {
     _autoTurnTimer?.cancel();
     final ReaderPageData? page = _page;
@@ -709,7 +667,6 @@ class ReaderController extends ChangeNotifier {
     }
     _updateBookPages();
     _comments.prepare(page, resetForNewChapter: changedPage);
-    _scheduleReaderPresentationSync();
     _restartAutoTurn();
     if (restore) {
       unawaited(
@@ -1311,7 +1268,7 @@ class ReaderController extends ChangeNotifier {
         _lastObservedPreferences ?? preferences;
     final ReaderPreferences nextPreferences = preferences;
     if (_disposed || identical(previousPreferences, nextPreferences)) return;
-    _lastObservedPreferences = nextPreferences;
+    _syncReaderControls(nextPreferences);
     if (previousPreferences.showBattery != nextPreferences.showBattery) {
       _syncBatterySubscription();
     }
@@ -1340,14 +1297,6 @@ class ReaderController extends ChangeNotifier {
         preferredRestoreTarget: readerRestoreTarget,
       );
       return;
-    }
-    if (previousPreferences.screenOrientation !=
-            nextPreferences.screenOrientation ||
-        previousPreferences.fullscreen != nextPreferences.fullscreen ||
-        previousPreferences.keepScreenOn != nextPreferences.keepScreenOn ||
-        previousPreferences.useVolumeKeysForPaging !=
-            nextPreferences.useVolumeKeysForPaging) {
-      _scheduleReaderPresentationSync();
     }
     if (previousPreferences.autoPageTurnSeconds !=
         nextPreferences.autoPageTurnSeconds) {

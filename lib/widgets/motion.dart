@@ -1,7 +1,11 @@
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+
+const mobileNavigationDuration = Duration(milliseconds: 260);
 
 class StaggerIn extends StatefulWidget {
   const StaggerIn({
@@ -69,9 +73,6 @@ class _StaggerInState extends State<StaggerIn>
       animation: curve,
       builder: (BuildContext context, Widget? child) {
         final double t = curve.value;
-        if (t >= 1) {
-          return child!;
-        }
         return Opacity(
           opacity: t,
           child: Transform.translate(
@@ -106,9 +107,14 @@ class ContentSwitchTransition extends StatefulWidget {
 
 class _ContentSwitchTransitionState extends State<ContentSwitchTransition>
     with SingleTickerProviderStateMixin {
+  final bool _mobile =
+      defaultTargetPlatform == TargetPlatform.android ||
+      defaultTargetPlatform == TargetPlatform.iOS;
   late final AnimationController _controller = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 400),
+    duration: _mobile
+        ? mobileNavigationDuration
+        : const Duration(milliseconds: 400),
     value: 1,
   );
 
@@ -126,14 +132,13 @@ class _ContentSwitchTransitionState extends State<ContentSwitchTransition>
   late final Animation<Offset> _slide = _slideTween.animate(_curve);
   late final Animation<double> _scale = _scaleTween.animate(_curve);
 
-  // 切 Tab 时旧页先淡出、新页稍后淡入，避免两页文字叠在一起。
   late final CurvedAnimation _tabEnterOpacity = CurvedAnimation(
     parent: _controller,
-    curve: const Interval(0.12, 0.7, curve: Curves.easeOut),
+    curve: Interval(_mobile ? 0 : 0.12, 0.7, curve: Curves.easeOut),
   );
   late final CurvedAnimation _tabExitProgress = CurvedAnimation(
     parent: _controller,
-    curve: const Interval(0, 0.35, curve: Curves.easeOut),
+    curve: Interval(0, _mobile ? 0.45 : 0.35, curve: Curves.easeOut),
   );
   late final Animation<double> _tabExitOpacity = ReverseAnimation(
     _tabExitProgress,
@@ -171,7 +176,8 @@ class _ContentSwitchTransitionState extends State<ContentSwitchTransition>
     if (boundary is! _RenderLastFrameBoundary) {
       return null;
     }
-    return boundary.captureLastFrame(MediaQuery.devicePixelRatioOf(context));
+    final ratio = MediaQuery.devicePixelRatioOf(context);
+    return boundary.captureLastFrame(_mobile ? math.min(ratio, 1.5) : ratio);
   }
 
   @override
@@ -185,8 +191,9 @@ class _ContentSwitchTransitionState extends State<ContentSwitchTransition>
     _replaceOutgoing(_switchingTab ? _captureOutgoing() : null);
     if (_switchingTab) {
       final double direction = widget.tabIndex > oldWidget.tabIndex ? 1 : -1;
-      _slideTween.begin = Offset(0.18 * direction, 0);
-      _exitSlideTween.end = Offset(-0.18 * direction, 0);
+      final travel = (_mobile ? 0.12 : 0.18) * direction;
+      _slideTween.begin = Offset(travel, 0);
+      _exitSlideTween.end = Offset(-travel, 0);
       _scaleTween.begin = 1;
     } else if (widget.routeDepth > oldWidget.routeDepth) {
       _slideTween.begin = const Offset(0, 0.026);
@@ -240,8 +247,6 @@ class _ContentSwitchTransitionState extends State<ContentSwitchTransition>
               child: IgnorePointer(
                 child: SlideTransition(
                   position: _exitSlide,
-                  // 透明度直接画进图片，省掉一次离屏合成；截图按原分辨率 1:1 绘制，
-                  // 双线性采样足够，避免 medium 触发 mipmap。
                   child: RawImage(
                     image: outgoing,
                     opacity: _tabExitOpacity,

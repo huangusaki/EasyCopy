@@ -1,7 +1,11 @@
 part of '../app_screen.dart';
 
 extension _AppScreenDownloadActions on _AppScreenState {
-  void _handleCachedComicsChanged() => _setStateIfMounted();
+  void _handleCachedComicsChanged() {
+    if (_page is ProfilePageData || _page is DetailPageData) {
+      _setStateIfMounted();
+    }
+  }
 
   Set<String> _downloadedChapterKeys(DetailPageData page) {
     return _chapterKeys.downloadedKeys(page, _library.cachedComics);

@@ -38,6 +38,8 @@ class CoverImage extends StatelessWidget {
             : CachedNetworkImage(
                 imageUrl: imageUrl,
                 fit: fit,
+                fadeInDuration: Duration.zero,
+                fadeOutDuration: const Duration(milliseconds: 140),
                 memCacheWidth: cacheWidth,
                 cacheManager: AppImageCaches.coverCache,
                 placeholder: (_, __) => const CoverSkeleton(),
@@ -48,6 +50,7 @@ class CoverImage extends StatelessWidget {
           child = AspectRatio(aspectRatio: aspectRatio!, child: child);
         }
 
+        if (borderRadius == 0) return child;
         return ClipRRect(
           borderRadius: BorderRadius.circular(borderRadius),
           child: child,

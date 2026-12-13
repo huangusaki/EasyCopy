@@ -417,7 +417,7 @@ class _HostSummaryChip extends StatelessWidget {
             value,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontWeight: FontWeight.w800),
+            style: const TextStyle(fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -486,7 +486,7 @@ class _HostOptionTile extends StatelessWidget {
                         host,
                         style: const TextStyle(
                           fontSize: 15,
-                          fontWeight: FontWeight.w900,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                       if (isCurrent) const _HostStateBadge(label: '当前'),
@@ -593,7 +593,7 @@ class _HostStateBadge extends StatelessWidget {
         style: TextStyle(
           color: foregroundColor ?? colorScheme.onPrimaryContainer,
           fontSize: 11,
-          fontWeight: FontWeight.w800,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );

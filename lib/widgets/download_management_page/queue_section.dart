@@ -42,7 +42,7 @@ class _CurrentTaskSection extends StatelessWidget {
             _comicTitle(activeTask.comicTitle),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 6),
           Text(
@@ -202,7 +202,7 @@ class _StatusBadge extends StatelessWidget {
           style: TextStyle(
             color: config.foreground,
             fontSize: 11,
-            fontWeight: FontWeight.w800,
+            fontWeight: FontWeight.w600,
           ),
         ),
       ),
@@ -251,7 +251,7 @@ class _QueueGroupRow extends StatelessWidget {
               '${group.taskCount}',
               style: TextStyle(
                 color: colorScheme.onPrimaryContainer,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w700,
               ),
             ),
           ),
@@ -264,7 +264,7 @@ class _QueueGroupRow extends StatelessWidget {
                   _comicTitle(group.task.comicTitle),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w900),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
                 Text(

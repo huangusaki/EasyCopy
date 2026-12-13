@@ -137,7 +137,7 @@ class _ComicQuickPreviewSheet extends StatelessWidget {
                               style: TextStyle(
                                 fontSize: 19,
                                 height: 1.2,
-                                fontWeight: FontWeight.w900,
+                                fontWeight: FontWeight.w700,
                                 color: colorScheme.onSurface,
                               ),
                             ),
@@ -189,7 +189,7 @@ class _ComicQuickPreviewSheet extends StatelessWidget {
                                   ChineseConverter.instance.convert(item.badge),
                                   style: TextStyle(
                                     fontSize: 11,
-                                    fontWeight: FontWeight.w800,
+                                    fontWeight: FontWeight.w600,
                                     color: colorScheme.onSecondaryContainer,
                                   ),
                                 ),

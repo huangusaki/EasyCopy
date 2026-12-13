@@ -51,7 +51,7 @@ class _SurfaceHeader extends StatelessWidget {
         Expanded(
           child: Text(
             title!,
-            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
           ),
         ),
       if (action != null) action!,

@@ -107,7 +107,7 @@ class DetailChapterControlChip extends StatelessWidget {
           style: TextStyle(
             color: foregroundColor,
             fontSize: 12,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w700,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
           ),
         ),
       ],
@@ -249,7 +249,7 @@ class LinkChip extends StatelessWidget {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             color: textColor,
-            fontWeight: active ? FontWeight.w800 : FontWeight.w700,
+            fontWeight: active ? FontWeight.w700 : FontWeight.w500,
             fontSize: 12,
           ),
         ),
@@ -299,7 +299,7 @@ class FilterActionChip extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
                 color: colorScheme.primary,
-                fontWeight: FontWeight.w900,
+                fontWeight: FontWeight.w700,
                 fontSize: 12,
               ),
             ),

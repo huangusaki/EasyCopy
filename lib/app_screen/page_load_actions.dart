@@ -3,6 +3,8 @@ part of '../app_screen.dart';
 /// 缓存命中后延迟刷新，避开切页高峰。
 const Duration _backgroundRevalidateDelay = Duration(milliseconds: 1200);
 const String _offlinePageMessage = '当前无网络，此页尚未缓存';
+const String _missingLocalComicMessage = '本地漫画文件不存在或已损坏';
+const String _unreadableLocalComicMessage = '无法读取本地漫画';
 
 extension _AppScreenPageLoadActions on _AppScreenState {
   void _setPendingLocation(
@@ -478,6 +480,9 @@ extension _AppScreenPageLoadActions on _AppScreenState {
         )) {
       return;
     }
+    if (page is ProfilePageData) {
+      _refreshCachedContinueReading().ignore();
+    }
     if (page is ReaderPageData &&
         cached is ReaderPageData &&
         page.imageUrls.isNotEmpty) {
@@ -534,7 +539,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       if (page == null) {
         if (imported) {
           await _handlePageLoadFailure(
-            '本地漫画文件不存在或已损坏',
+            _missingLocalComicMessage,
             requestContext: requestContext,
           );
         } else {
@@ -544,7 +549,10 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       }
       _applyLoadedPage(page, requestContext: requestContext);
     } catch (_) {
-      await _handlePageLoadFailure('无法读取本地漫画', requestContext: requestContext);
+      await _handlePageLoadFailure(
+        _unreadableLocalComicMessage,
+        requestContext: requestContext,
+      );
     }
   }
 
@@ -613,8 +621,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       return;
     }
 
-    final String message = error.toString();
-    if (message.contains('登录已失效')) {
+    if (error.toString().contains('登录已失效')) {
       await _logout(showFeedback: false);
       if (requestContext.targetTabIndex == _nav.selectedIndex) {
         _showNotice('登录已失效，请重新登录。');
@@ -622,6 +629,21 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       return;
     }
 
+    final message = switch (error) {
+      SecureStorageException() => '登录信息暂时不可用，请重试。',
+      TimeoutException() => '连接超时，请稍后重试。',
+      ClientException() ||
+      SocketException() ||
+      HttpException() ||
+      HandshakeException() => '无法连接站点，请检查网络。',
+      DesktopWebViewUnavailableException() => '网页浏览功能暂时不可用。',
+      SiteHtmlPageParseException() || FormatException() => '无法读取页面内容。',
+      SiteHtmlPageLoadException() => '站点暂时无法访问。',
+      FileSystemException() => '无法读取本地文件。',
+      _missingLocalComicMessage => _missingLocalComicMessage,
+      _unreadableLocalComicMessage => _unreadableLocalComicMessage,
+      _ => '页面暂时无法加载，请稍后重试。',
+    };
     final page = _page;
     if (page == null || page is DiscoverPageData || page is ProfilePageData) {
       _finishTabEntryLoading(requestContext, message: message);

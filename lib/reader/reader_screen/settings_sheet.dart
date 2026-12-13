@@ -171,7 +171,9 @@ extension _ReaderSettingsSheet on ReaderScreenState {
             ),
           ],
           SettingsSliderRow(
-            label: '自动翻页(${preferences.autoPageTurnSeconds}秒)',
+            label: preferences.autoPageTurnSeconds == 0
+                ? '自动翻页 · 关闭'
+                : '自动翻页 · ${preferences.autoPageTurnSeconds} 秒',
             value: preferences.autoPageTurnSeconds.toDouble(),
             max: 10,
             divisions: 10,
@@ -193,11 +195,11 @@ extension _ReaderSettingsSheet on ReaderScreenState {
               ),
             ),
           SettingsSwitchRow(
-            label: '关闭翻页动画',
-            value: preferences.disablePageTransitionAnimation,
+            label: '翻页动画',
+            value: !preferences.disablePageTransitionAnimation,
             onChanged: (value) => update(
               (current) =>
-                  current.copyWith(disablePageTransitionAnimation: value),
+                  current.copyWith(disablePageTransitionAnimation: !value),
             ),
           ),
           SettingsSwitchRow(

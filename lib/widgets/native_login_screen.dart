@@ -210,7 +210,7 @@ class _NativeLoginScreenState extends State<NativeLoginScreen> {
                               Text(
                                 '继续登录',
                                 style: theme.textTheme.titleLarge?.copyWith(
-                                  fontWeight: FontWeight.w900,
+                                  fontWeight: FontWeight.w700,
                                 ),
                               ),
                               const SizedBox(height: 6),

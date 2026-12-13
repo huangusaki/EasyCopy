@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:reader/models/page_models.dart';
 import 'package:reader/services/chinese_converter.dart';
+import 'package:reader/widgets/comic_quick_preview_sheet.dart';
 import 'package:reader/widgets/cover_image.dart';
 import 'package:reader/widgets/motion.dart';
 import 'package:reader/widgets/responsive_layout.dart';
@@ -97,6 +98,7 @@ class ComicSliverGrid extends StatelessWidget {
     required this.items,
     required this.onTap,
     this.onLongPress,
+    this.longPressLabel,
     this.metadata,
     this.animateItems = true,
     this.emptyMessage = '暂时没有可展示的内容。',
@@ -107,6 +109,7 @@ class ComicSliverGrid extends StatelessWidget {
   final ({bool hasSubtitle, bool hasSecondary})? metadata;
   final ValueChanged<String> onTap;
   final ValueChanged<ComicCardData>? onLongPress;
+  final String? longPressLabel;
   final bool animateItems;
   final String emptyMessage;
 
@@ -122,58 +125,42 @@ class ComicSliverGrid extends StatelessWidget {
     final ({bool hasSubtitle, bool hasSecondary}) meta =
         metadata ?? comicMetaCoverage(items);
 
-    return SliverLayoutBuilder(
-      builder: (BuildContext context, constraints) {
-        final double availableWidth = constraints.crossAxisExtent;
-        final int crossAxisCount = responsiveComicCrossAxisCount(
-          context,
-          availableWidth,
-          spacing: _crossAxisSpacing,
-        );
-        final double spacingWidth = _crossAxisSpacing * (crossAxisCount - 1);
-        final double itemWidth =
-            ((availableWidth - spacingWidth) / crossAxisCount)
-                .clamp(0.0, availableWidth)
-                .toDouble();
-
-        if (itemWidth <= 0) {
-          return const SliverToBoxAdapter(child: SizedBox.shrink());
-        }
-
+    final wide = usesWideLayout(context);
+    final textScaler = MediaQuery.textScalerOf(context);
+    return responsiveSliverGrid(
+      spacing: _crossAxisSpacing,
+      builder: (crossAxisCount, itemWidth) {
         final double itemHeight = comicCardHeightFor(
           itemWidth: itemWidth,
           hasSubtitle: meta.hasSubtitle,
           hasSecondary: meta.hasSecondary,
-          isWideLayout: usesWideLayout(context),
-          textScaler: MediaQuery.textScalerOf(context),
+          isWideLayout: wide,
+          textScaler: textScaler,
         );
-        final double aspectRatio = itemHeight <= 0
-            ? 0.50
-            : itemWidth / itemHeight;
-        final bool stagger = usesWideLayout(context);
 
         return SliverGrid(
           gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
             crossAxisCount: crossAxisCount,
             crossAxisSpacing: _crossAxisSpacing,
             mainAxisSpacing: _mainAxisSpacing,
-            childAspectRatio: aspectRatio,
+            mainAxisExtent: itemHeight,
           ),
           delegate: SliverChildBuilderDelegate(
             (BuildContext context, int index) {
               final ComicCardData item = items.elementAt(index);
               final Widget tile = ComicCardTile(
+                key: ValueKey(item.href),
                 item: item,
                 onTap: onTap,
+                longPressLabel: longPressLabel,
                 onLongPress: onLongPress == null
                     ? null
                     : (_) => onLongPress!(item),
               );
-              return animateItems
+              return animateItems && wide
                   ? StaggerIn(
                       key: ValueKey<String>(item.href),
                       index: index % (crossAxisCount * 2),
-                      enabled: stagger,
                       child: tile,
                     )
                   : tile;
@@ -195,12 +182,16 @@ class ComicCardInk extends StatefulWidget {
     required this.child,
     required this.onTap,
     this.onLongPress,
+    this.longPressLabel,
+    this.item,
     super.key,
   });
 
   final Widget child;
   final VoidCallback onTap;
   final VoidCallback? onLongPress;
+  final String? longPressLabel;
+  final ComicCardData? item;
 
   @override
   State<ComicCardInk> createState() => _ComicCardInkState();
@@ -208,6 +199,34 @@ class ComicCardInk extends StatefulWidget {
 
 class _ComicCardInkState extends State<ComicCardInk> {
   final WidgetStatesController _states = WidgetStatesController();
+
+  Future<void> _showMenu(TapUpDetails details) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final position = overlay.globalToLocal(details.globalPosition);
+    final action = await showMenu<VoidCallback>(
+      context: context,
+      position: RelativeRect.fromSize(position & Size.zero, overlay.size),
+      items: [
+        PopupMenuItem(value: widget.onTap, child: const Text('查看详情')),
+        if (widget.onLongPress case final action?)
+          PopupMenuItem(
+            value: action,
+            child: Text(widget.longPressLabel ?? '快速预览'),
+          )
+        else if (widget.item case final item?)
+          PopupMenuItem(
+            value: () => showComicQuickPreview(
+              context,
+              item: item,
+              onOpenDetail: widget.onTap,
+            ),
+            child: const Text('快速预览'),
+          ),
+      ],
+    );
+    if (mounted) action?.call();
+  }
 
   @override
   void dispose() {
@@ -221,6 +240,11 @@ class _ComicCardInkState extends State<ComicCardInk> {
     return InkWell(
       onTap: widget.onTap,
       onLongPress: widget.onLongPress,
+      onSecondaryTapUp:
+          Theme.of(context).platform == TargetPlatform.windows &&
+              (widget.onLongPress != null || widget.item != null)
+          ? _showMenu
+          : null,
       statesController: _states,
       splashFactory: NoSplash.splashFactory,
       overlayColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
@@ -302,12 +326,14 @@ class ComicCardTile extends StatefulWidget {
     required this.item,
     required this.onTap,
     this.onLongPress,
+    this.longPressLabel,
     super.key,
   });
 
   final ComicCardData item;
   final ValueChanged<String> onTap;
   final ValueChanged<String>? onLongPress;
+  final String? longPressLabel;
 
   @override
   State<ComicCardTile> createState() => _ComicCardTileState();
@@ -332,7 +358,7 @@ class _ComicCardTileState extends State<ComicCardTile> {
     final titleStyle = TextStyle(
       fontSize: isWideLayout ? _wideComicTitleFontSize : _comicTitleFontSize,
       height: _comicMetaLineHeight,
-      fontWeight: FontWeight.w800,
+      fontWeight: FontWeight.w600,
       color: isWideLayout && _isHovered
           ? colorScheme.primary
           : colorScheme.onSurface,
@@ -343,11 +369,7 @@ class _ComicCardTileState extends State<ComicCardTile> {
       overflow: TextOverflow.ellipsis,
       style: isWideLayout ? null : titleStyle,
     );
-    final cover = CoverImage(
-      imageUrl: widget.item.coverUrl,
-      aspectRatio: _comicCoverAspectRatio,
-      borderRadius: 0,
-    );
+    final cover = CoverImage(imageUrl: widget.item.coverUrl, borderRadius: 0);
     final Widget cardContent = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -415,6 +437,8 @@ class _ComicCardTileState extends State<ComicCardTile> {
     );
 
     final ink = ComicCardInk(
+      item: widget.item,
+      longPressLabel: widget.longPressLabel,
       onTap: _handleTap,
       onLongPress: widget.onLongPress == null ? null : _handleLongPress,
       child: cardContent,
