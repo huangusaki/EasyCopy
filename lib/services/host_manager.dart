@@ -7,7 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:reader/services/host_settings_store.dart';
 import 'package:reader/services/network_client.dart';
-import 'package:reader/services/quic_http_client.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
 
 const String defaultDesktopUserAgent =
@@ -911,16 +911,14 @@ class HostManager extends ChangeNotifier {
     if (_addressLookup != null) {
       return _normalizeAddresses(await _addressLookup(host));
     }
-    final List<InternetAddress> addresses = await InternetAddress.lookup(
-      host,
-    ).timeout(connectTimeout);
+    final List<String> resolved = await NetworkTransportManager.instance
+        .lookupAddresses(host)
+        .timeout(connectTimeout);
     return _normalizeAddresses(
-      addresses
-          .where(
-            (InternetAddress address) =>
-                address.type == InternetAddressType.IPv4,
-          )
-          .map((InternetAddress address) => address.address),
+      resolved.where((String address) {
+        final InternetAddress? parsed = InternetAddress.tryParse(address);
+        return parsed?.type == InternetAddressType.IPv4;
+      }),
     );
   }
 

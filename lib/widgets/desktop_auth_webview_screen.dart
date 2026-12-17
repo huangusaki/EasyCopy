@@ -58,6 +58,15 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
     bool initialized = false;
     final subscriptions = <StreamSubscription<Object?>>[];
     try {
+      if (DesktopWebViewEnvironment.instance.hasProxyMismatch) {
+        if (!mounted) return;
+        setState(() {
+          _isInitializing = false;
+          _isLoading = false;
+          _errorMessage = '网络代理设置已变更，为避免登录沿用旧代理，请重启应用后再使用网页登录。';
+        });
+        return;
+      }
       await DesktopWebViewEnvironment.instance.ensureReady();
       if (!mounted) return;
       await controller.initialize();

@@ -53,6 +53,7 @@ import 'package:reader/services/local_comic.dart';
 import 'package:reader/services/local_library_store.dart';
 import 'package:reader/services/navigation_request_guard.dart';
 import 'package:reader/services/network_diagnostics.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/page_repository.dart';
 import 'package:reader/services/primary_tab_session_store.dart';
 import 'package:reader/services/rank_filter_selection.dart';
@@ -192,6 +193,10 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
         widget.preferencesController ?? AppPreferencesController.instance;
     _readerServices = _services.createReaderServices(_preferencesController);
     _shell.lastDownloadPrefs = _preferencesController.downloadPreferences;
+    _shell.lastNetworkPrefs = _preferencesController.networkPreferences;
+    NetworkTransportManager.instance.applyPreferences(
+      _preferencesController.networkPreferences,
+    );
     _chapterKeys = ChapterPathResolver(_services.readerProgressStore);
     _searchActions = AppSearchActions(
       historyStore: _services.searchHistoryStore,
@@ -319,6 +324,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
     _resumed = state == AppLifecycleState.resumed;
     if (_resumed) {
       unawaited(DisplayModeService.requestHighRefreshRate());
+      unawaited(NetworkTransportManager.instance.refreshNetworkEnvironment());
       if (_shell.bootstrapReady) _reachability.start();
       return;
     }

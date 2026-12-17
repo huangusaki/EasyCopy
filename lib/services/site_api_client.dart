@@ -1,21 +1,31 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:http/http.dart' as http;
 import 'package:reader/config/app_config.dart';
 import 'package:reader/models/chapter_comment.dart';
 import 'package:reader/models/page_models.dart';
-import 'package:reader/services/desktop_search_api_bridge.dart';
+import 'package:reader/services/host_manager.dart';
 import 'package:reader/services/login_credentials_store.dart';
 import 'package:reader/services/network_client.dart';
-import 'package:reader/services/quic_http_client.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/search_endpoint_resolver.dart';
 import 'package:reader/services/site_json_utils.dart';
 import 'package:reader/services/site_session.dart';
-import 'package:reader/utils/platform_capabilities.dart';
+import 'package:rhttp/rhttp.dart'
+    show RhttpConnectionException, RhttpWrappedClientException;
 
 part 'site_api_client/parsing.dart';
 part 'site_api_client/session_recovery.dart';
+
+typedef SearchHttpResponse = ({String body, int statusCode});
+
+typedef SearchResponseLoader =
+    Future<SearchHttpResponse> Function(
+      Uri uri, {
+      required Map<String, String> headers,
+    });
 
 class SiteApiException implements Exception {
   SiteApiException(this.message);
@@ -53,11 +63,13 @@ class SiteApiClient {
   SiteApiClient({
     http.Client? client,
     SiteSession? session,
+    HostManager? hostManager,
     LoginCredentialsStore? credentialsStore,
     SearchResponseLoader? searchResponseLoader,
     SearchEndpointResolver? searchEndpointResolver,
   }) : _client = client ?? AppHttpClientFactory.create(),
        _session = session ?? SiteSession.instance,
+       _hostManager = hostManager ?? HostManager.instance,
        _credentialsStore = credentialsStore ?? LoginCredentialsStore.instance,
        _searchEndpointResolver =
            searchEndpointResolver ?? SearchEndpointResolver.instance,
@@ -68,12 +80,15 @@ class SiteApiClient {
 
   final http.Client _client;
   final SiteSession _session;
+  final HostManager _hostManager;
+  Uri get _baseUri => _hostManager.baseUri;
   ({int generation, ProfileUserData user})? _lastProfileUser;
   bool _reuseUserAfterLogin = false;
   final LoginCredentialsStore _credentialsStore;
   ({int generation, String token, Future<bool> result})? _sessionRecovery;
   final SearchResponseLoader? _searchResponseLoader;
   final SearchEndpointResolver _searchEndpointResolver;
+  ({String siteHost, String commentHost})? _lastWorkingCommentHost;
   static const int _searchPageSize = 12;
   static const int _profilePageSize = 20;
 
@@ -406,9 +421,12 @@ class SiteApiClient {
     required Map<String, String> fields,
   }) async {
     await _session.ensureInitialized();
+    final String activeSiteHost = _baseUri.host.trim().toLowerCase();
     final failureMessage = submit ? '评论发送失败' : '评论加载失败';
     Object? lastError;
-    for (final String host in _chapterCommentApiHosts()) {
+    for (final String host in _chapterCommentApiHosts(
+      siteHost: activeSiteHost,
+    )) {
       final uri = submit
           ? Uri.https(host, '/api/v3/member/roast')
           : Uri.https(host, '/api/v3/roasts', fields);
@@ -443,16 +461,34 @@ class SiteApiClient {
       } on _SessionChangedException {
         rethrow;
       } catch (error) {
-        if (submit && error is SiteApiException) rethrow;
+        if (submit) {
+          if (error is SiteApiException) rethrow;
+          // 非幂等评论提交：仅在能确定请求尚未发出（TLS 握手或 rhttp 建连阶段失败）时
+          // 才允许切换备用域名；通用 SocketException 可能发生在 HTTP 200 响应正文中断阶段，
+          // 一律交由用户决定是否重试，避免重复评论。
+          if (!_isUnambiguousPreSendError(error)) {
+            throw SiteApiException('$failureMessage，请稍后重试。');
+          }
+        }
         lastError = error;
         continue;
       }
       final payload = response.payload;
       if (payload == null) {
-        lastError = SiteApiException(submit ? '评论接口返回格式异常。' : '章节评论返回格式异常。');
+        final SiteApiException formatError = SiteApiException(
+          submit ? '评论接口返回格式异常。' : '章节评论返回格式异常。',
+        );
+        if (submit) {
+          throw formatError;
+        }
+        lastError = formatError;
         continue;
       }
       _checkApiStatus(payload, response.statusCode, failureMessage);
+      if (activeSiteHost.isNotEmpty &&
+          _baseUri.host.trim().toLowerCase() == activeSiteHost) {
+        _lastWorkingCommentHost = (siteHost: activeSiteHost, commentHost: host);
+      }
       return payload;
     }
 
@@ -462,13 +498,24 @@ class SiteApiClient {
     throw SiteApiException('$failureMessage，请稍后重试。');
   }
 
+  /// 仅当异常可确定发生在发送请求体之前（TLS 握手失败或 reqwest connect 失败）时返回 true。
+  bool _isUnambiguousPreSendError(Object error) {
+    if (error is HandshakeException) {
+      return true;
+    }
+    if (error is RhttpWrappedClientException) {
+      return error.rhttpException is RhttpConnectionException;
+    }
+    return false;
+  }
+
   Future<Map<String, Object?>> _getSearchJson({
     required String query,
     required int page,
     required String qType,
   }) async {
     await _session.ensureInitialized();
-    final Uri baseUri = AppConfig.baseUri;
+    final Uri baseUri = _baseUri;
     final generation = _session.generation;
     Future<Map<String, Object?>> resolve(SearchResponseLoader load) {
       return _resolveSearch(
@@ -487,9 +534,6 @@ class SiteApiClient {
 
     final injected = _searchResponseLoader;
     if (injected != null) return resolve(injected);
-    if (PlatformCapabilities.supportsDesktopWebView) {
-      return DesktopSearchApiBridge.instance.withOrigin(baseUri, resolve);
-    }
     return resolve(_loadSearchResponse);
   }
 
@@ -531,7 +575,7 @@ class SiteApiClient {
         host: baseUri.host,
         previousSuffix: suffix,
         loadPage: () async {
-          final DesktopSearchResponse response = await load(
+          final SearchHttpResponse response = await load(
             baseUri.replace(
               path: '/search',
               queryParameters: <String, String>{'q': query, 'q_type': qType},
@@ -583,7 +627,7 @@ class SiteApiClient {
         'q_type': qType,
       },
     );
-    final DesktopSearchResponse response = await load(
+    final SearchHttpResponse response = await load(
       uri,
       headers: _buildRequestHeaders(),
     );
@@ -615,7 +659,7 @@ class SiteApiClient {
     return results;
   }
 
-  Future<DesktopSearchResponse> _loadSearchResponse(
+  Future<SearchHttpResponse> _loadSearchResponse(
     Uri uri, {
     required Map<String, String> headers,
   }) async {
@@ -777,23 +821,38 @@ class SiteApiClient {
       if (contentType != null) 'Content-Type': contentType,
       'User-Agent': AppConfig.desktopUserAgent,
       'platform': '2',
-      if (includeSiteContext) 'Origin': AppConfig.baseUri.origin,
-      if (includeSiteContext) 'Referer': AppConfig.baseUri.toString(),
+      if (includeSiteContext) 'Origin': _baseUri.origin,
+      if (includeSiteContext) 'Referer': _baseUri.toString(),
       if (_session.cookieHeader.isNotEmpty) 'Cookie': _session.cookieHeader,
     };
   }
 
-  List<String> _chapterCommentApiHosts() {
-    final String currentHost = AppConfig.baseUri.host.trim().toLowerCase();
+  List<String> _chapterCommentApiHosts({String? siteHost}) {
+    final String currentHost = (siteHost ?? _baseUri.host).trim().toLowerCase();
     final String bareHost = currentHost.startsWith('www.')
         ? currentHost.substring(4)
         : currentHost;
-    return <String>{
+    final List<String> candidates = <String>{
       if (bareHost.isNotEmpty) 'api.$bareHost',
       _chapterCommentApiHost,
       'api.copy-manga.com',
       'api.2026copy.com',
     }.toList(growable: false);
+
+    final cached = _lastWorkingCommentHost;
+    if (cached != null) {
+      if (cached.siteHost == currentHost &&
+          candidates.contains(cached.commentHost)) {
+        return <String>[
+          cached.commentHost,
+          for (final String host in candidates)
+            if (host != cached.commentHost) host,
+        ];
+      }
+      // 站点域名已切换或删除，立即失效旧的评论域名偏好，绝不向已删除域名发送认证头。
+      _lastWorkingCommentHost = null;
+    }
+    return candidates;
   }
 
   Map<String, Object?>? _tryDecodeJsonMap(http.Response response) {

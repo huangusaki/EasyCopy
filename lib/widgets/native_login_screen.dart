@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:reader/services/login_credentials_store.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/site_api_client.dart';
 import 'package:reader/utils/platform_capabilities.dart';
 import 'package:reader/widgets/auth_webview_common.dart';
@@ -114,6 +115,14 @@ class _NativeLoginScreenState extends State<NativeLoginScreen> {
   }
 
   Future<void> _openWebLogin() async {
+    if (!PlatformCapabilities.supportsDesktopWebView &&
+        NetworkTransportManager.instance.enforcesCustomProxy) {
+      setState(() {
+        _errorMessage =
+            '自定义代理模式下已禁用移动端网页登录（系统 WebView 无法应用自定义代理），请直接使用账号密码登录或切换为系统代理。';
+      });
+      return;
+    }
     final AuthSessionResult? result = await Navigator.of(context).push(
       MaterialPageRoute<AuthSessionResult>(
         builder: (BuildContext context) {

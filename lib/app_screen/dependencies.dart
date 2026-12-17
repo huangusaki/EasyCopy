@@ -3,12 +3,13 @@ import 'package:reader/reader/dependencies.dart';
 import 'package:reader/services/app_preferences_controller.dart';
 import 'package:reader/services/blocked_content_store.dart';
 import 'package:reader/services/comic_download_service.dart';
-import 'package:reader/services/desktop_page_extractor.dart';
 import 'package:reader/services/download_queue_store.dart';
 import 'package:reader/services/download_storage_service.dart';
 import 'package:reader/services/host_manager.dart';
 import 'package:reader/services/local_library_store.dart';
 import 'package:reader/services/local_profile_page_loader.dart';
+import 'package:reader/services/navigation_request_guard.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/page_cache_store.dart';
 import 'package:reader/services/page_repository.dart';
 import 'package:reader/services/reader_download_task_runner.dart';
@@ -37,8 +38,6 @@ class AppScreenServices {
     DownloadQueueStore? downloadQueueStore,
     PageCacheStore? pageCacheStore,
     SiteHtmlPageLoader? siteHtmlPageLoader,
-    DesktopPageExtractor? desktopPageExtractor,
-    DesktopPageLoader? desktopPageLoader,
     SitePageSource? htmlPageSource,
   }) {
     final HostManager resolvedHostManager = hostManager ?? HostManager.instance;
@@ -55,13 +54,6 @@ class AppScreenServices {
         BlockedContentStore(libraryStore: resolvedLibraryStore);
     final DownloadStorageService resolvedStorageService =
         downloadStorageService ?? DownloadStorageService.instance;
-    final DesktopPageExtractor resolvedDesktopExtractor =
-        desktopPageExtractor ??
-        (session == null
-            ? DesktopPageExtractor.instance
-            : DesktopPageExtractor(session: resolvedSession));
-    final DesktopPageLoader resolvedDesktopLoader =
-        desktopPageLoader ?? resolvedDesktopExtractor.loadPage;
     return AppScreenServices._(
       hostManager: resolvedHostManager,
       session: resolvedSession,
@@ -85,8 +77,6 @@ class AppScreenServices {
       downloadStorageService: resolvedStorageService,
       downloadQueueStore: downloadQueueStore ?? DownloadQueueStore.instance,
       pageCacheStore: pageCacheStore ?? PageCacheStore.instance,
-      desktopPageLoader: resolvedDesktopLoader,
-      desktopPageExtractor: resolvedDesktopExtractor,
       htmlPageSource:
           htmlPageSource ??
           PlatformHtmlPageSource(
@@ -98,8 +88,6 @@ class AppScreenServices {
                         session: resolvedSession,
                         hostManager: resolvedHostManager,
                       )),
-            desktopLoader: resolvedDesktopLoader,
-            useDesktopWebView: PlatformCapabilities.supportsDesktopWebView,
           ),
     );
   }
@@ -117,8 +105,6 @@ class AppScreenServices {
     required this.downloadStorageService,
     required this.downloadQueueStore,
     required this.pageCacheStore,
-    required this.desktopPageLoader,
-    required this.desktopPageExtractor,
     required this.htmlPageSource,
   });
 
@@ -134,8 +120,6 @@ class AppScreenServices {
   final DownloadStorageService downloadStorageService;
   final DownloadQueueStore downloadQueueStore;
   final PageCacheStore pageCacheStore;
-  final DesktopPageLoader desktopPageLoader;
-  final DesktopPageExtractor desktopPageExtractor;
   final SitePageSource htmlPageSource;
 
   ReaderScreenServices createReaderServices(
@@ -154,6 +138,21 @@ class AppScreenServices {
   PageRepository createPageRepository({
     required SitePageLoader standardLoader,
   }) {
+    Future<SitePage> guardedMobileFallback(
+      Uri uri, {
+      required String authScope,
+      NavigationRequestContext? requestContext,
+    }) {
+      if (NetworkTransportManager.instance.enforcesCustomProxy) {
+        throw StateError('自定义代理模式下不回退系统 WebView，请检查代理配置。');
+      }
+      return standardLoader(
+        uri,
+        authScope: authScope,
+        requestContext: requestContext,
+      );
+    }
+
     return PageRepository(
       cacheStore: pageCacheStore,
       source: RoutedSitePageSource(
@@ -162,7 +161,7 @@ class AppScreenServices {
         standardLoader: standardLoader,
         htmlSource: htmlPageSource,
         readerFallback: PlatformCapabilities.usesMobileWebView
-            ? standardLoader
+            ? guardedMobileFallback
             : null,
       ),
     );
@@ -172,6 +171,13 @@ class AppScreenServices {
     required PageRepository pageRepository,
     required ReaderPageLoader webViewFallback,
   }) {
+    Future<ReaderPageData> guardedDownloadFallback(Uri uri) {
+      if (NetworkTransportManager.instance.enforcesCustomProxy) {
+        throw StateError('自定义代理模式下不回退系统 WebView，请检查代理配置。');
+      }
+      return webViewFallback(uri);
+    }
+
     return ReaderDownloadTaskRunner(
       session: session,
       downloadService: downloadService,
@@ -199,7 +205,7 @@ class AppScreenServices {
           return page;
         },
         loadFromWebViewFallback: PlatformCapabilities.usesMobileWebView
-            ? webViewFallback
+            ? guardedDownloadFallback
             : null,
       ),
     );

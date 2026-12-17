@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:reader/config/app_config.dart';
+import 'package:reader/models/network_preferences.dart';
 import 'package:reader/models/shortcut_preferences.dart';
 import 'package:reader/theme/app_theme.dart';
+
+export 'package:reader/models/network_preferences.dart';
 
 /// 繁简转换模式
 enum ChineseConversionMode {
@@ -438,6 +441,7 @@ class AppPreferences {
     this.downloadPreferences = const DownloadPreferences(),
     this.wallpaperPreferences = const WallpaperPreferences(),
     this.shortcutPreferences = const ShortcutPreferences(),
+    this.networkPreferences = const NetworkPreferences(),
     this.profileCollectionSort = AppConfig.defaultProfileCollectionSort,
     this.lastPrimaryTabIndex = 0,
     this.chineseConversionMode = ChineseConversionMode.disabled,
@@ -464,6 +468,9 @@ class AppPreferences {
       ),
       shortcutPreferences: ShortcutPreferences.fromJson(
         section('shortcutPreferences'),
+      ),
+      networkPreferences: NetworkPreferences.fromJson(
+        section('networkPreferences'),
       ),
       profileCollectionSort: _enumValue<ProfileCollectionSort>(
         ProfileCollectionSort.values,
@@ -499,6 +506,7 @@ class AppPreferences {
   final DownloadPreferences downloadPreferences;
   final WallpaperPreferences wallpaperPreferences;
   final ShortcutPreferences shortcutPreferences;
+  final NetworkPreferences networkPreferences;
   final ProfileCollectionSort profileCollectionSort;
   final int lastPrimaryTabIndex;
   final ChineseConversionMode chineseConversionMode;
@@ -529,6 +537,7 @@ class AppPreferences {
     DownloadPreferences? downloadPreferences,
     WallpaperPreferences? wallpaperPreferences,
     ShortcutPreferences? shortcutPreferences,
+    NetworkPreferences? networkPreferences,
     ProfileCollectionSort? profileCollectionSort,
     int? lastPrimaryTabIndex,
     ChineseConversionMode? chineseConversionMode,
@@ -539,6 +548,7 @@ class AppPreferences {
       downloadPreferences: downloadPreferences ?? this.downloadPreferences,
       wallpaperPreferences: wallpaperPreferences ?? this.wallpaperPreferences,
       shortcutPreferences: shortcutPreferences ?? this.shortcutPreferences,
+      networkPreferences: networkPreferences ?? this.networkPreferences,
       profileCollectionSort:
           profileCollectionSort ?? this.profileCollectionSort,
       lastPrimaryTabIndex: lastPrimaryTabIndex ?? this.lastPrimaryTabIndex,
@@ -554,6 +564,7 @@ class AppPreferences {
       'downloadPreferences': downloadPreferences.toJson(),
       'wallpaperPreferences': wallpaperPreferences.toJson(),
       'shortcutPreferences': shortcutPreferences.toJson(),
+      'networkPreferences': networkPreferences.toJson(),
       'profileCollectionSort': profileCollectionSort.name,
       'lastPrimaryTabIndex': lastPrimaryTabIndex,
       'chineseConversionMode': chineseConversionMode.name,

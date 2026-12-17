@@ -39,6 +39,7 @@ dependencies:
   flutter_secure_storage: 10.3.4
   html: ^0.15.6
   http: ^1.2.2
+  rhttp: ^0.18.0
   image_picker: ^1.1.2
   package_info_plus: ^8.1.2
   path_provider: ^2.1.5

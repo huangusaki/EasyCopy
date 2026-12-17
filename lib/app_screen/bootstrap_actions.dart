@@ -12,6 +12,20 @@ extension _AppScreenBootstrapActions on _AppScreenState {
         _preferencesController.downloadPreferences;
     _shell.lastDownloadPrefs = nextDownloadPreferences;
 
+    final NetworkPreferences previousNetworkPreferences =
+        _shell.lastNetworkPrefs ?? _preferencesController.networkPreferences;
+    final NetworkPreferences nextNetworkPreferences =
+        _preferencesController.networkPreferences;
+    _shell.lastNetworkPrefs = nextNetworkPreferences;
+    final bool networkPreferencesChanged =
+        previousNetworkPreferences != nextNetworkPreferences;
+    if (networkPreferencesChanged) {
+      NetworkTransportManager.instance.applyPreferences(nextNetworkPreferences);
+      if (_shell.bootstrapReady) {
+        unawaited(_reachability.check());
+      }
+    }
+
     if (!mounted) {
       return;
     }

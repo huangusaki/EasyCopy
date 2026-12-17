@@ -112,6 +112,12 @@ extension _AppScreenProfileSections on _AppScreenState {
               onSelectHost: _selectHost,
               onAddHost: _addHost,
               onDeleteHost: _deleteHost,
+              networkPreferences: _preferencesController.networkPreferences,
+              onNetworkPreferencesChanged: (NetworkPreferences next) {
+                return _preferencesController.updateNetworkPreferences(
+                  (_) => next,
+                );
+              },
               chineseConversionMode:
                   _preferencesController.chineseConversionMode,
               onChineseConversionModeChanged: (ChineseConversionMode mode) {

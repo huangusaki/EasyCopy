@@ -169,13 +169,14 @@ extension _AppScreenPageLoadActions on _AppScreenState {
           _detachPrimaryWebViewIfIdle();
         });
     _standardPageLoadController.begin(pendingLoad);
-    unawaited(_dispatchStandardPageLoad(pendingLoad));
+    unawaited(_dispatchStandardPageLoad(pendingLoad, authScope: authScope));
     return result;
   }
 
   Future<void> _dispatchStandardPageLoad(
-    StandardPageLoadHandle<SitePage> pendingLoad,
-  ) async {
+    StandardPageLoadHandle<SitePage> pendingLoad, {
+    required String authScope,
+  }) async {
     void checkPendingLoad() {
       if (mounted &&
           !_reachability.isOffline &&
@@ -188,15 +189,17 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     try {
       await _syncHostCookies();
       checkPendingLoad();
-      if (PlatformCapabilities.usesMobileWebView) {
+      if (PlatformCapabilities.usesMobileWebView &&
+          !NetworkTransportManager.instance.enforcesCustomProxy) {
         await _ensurePrimaryWebViewAttached();
         checkPendingLoad();
         await _primaryWebViewController.loadRequest(pendingLoad.requestedUri);
         return;
       }
-      final page = await _services.desktopPageLoader(
+      final page = await _services.htmlPageSource.load(
         pendingLoad.requestedUri,
-        loadId: pendingLoad.loadId,
+        authScope: authScope,
+        requestContext: pendingLoad.requestContext,
       );
       checkPendingLoad();
       pendingLoad.completer.complete(page);

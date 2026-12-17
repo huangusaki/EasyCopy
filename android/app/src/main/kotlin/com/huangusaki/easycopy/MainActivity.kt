@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.ConnectivityManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -21,7 +22,6 @@ class MainActivity : FlutterFragmentActivity() {
     private var volumeKeyEventSink: EventChannel.EventSink? = null
     private var documentTreeStorageBridge: DocumentTreeStorageBridge? = null
     private var comicArchiveFileBridge: ComicArchiveFileBridge? = null
-    private var quicHttpBridge: QuicHttpBridge? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,11 +46,6 @@ class MainActivity : FlutterFragmentActivity() {
                 activity = this,
                 binaryMessenger = flutterEngine.dartExecutor.binaryMessenger,
             )
-        quicHttpBridge =
-            QuicHttpBridge(
-                context = this,
-                binaryMessenger = flutterEngine.dartExecutor.binaryMessenger,
-            )
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -70,6 +65,10 @@ class MainActivity : FlutterFragmentActivity() {
                 "setVolumePagingEnabled" -> {
                     volumePagingEnabled = call.arguments as? Boolean ?: false
                     result.success(null)
+                }
+
+                "getSystemProxy" -> {
+                    result.success(readSystemProxy())
                 }
 
                 else -> result.notImplemented()
@@ -151,9 +150,40 @@ class MainActivity : FlutterFragmentActivity() {
         documentTreeStorageBridge = null
         comicArchiveFileBridge?.dispose()
         comicArchiveFileBridge = null
-        quicHttpBridge?.dispose()
-        quicHttpBridge = null
         super.onDestroy()
+    }
+
+    private fun readSystemProxy(): Map<String, Any?>? {
+        val defaultProxy =
+            runCatching {
+                val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                cm?.defaultProxy
+            }.getOrNull()
+        val host = defaultProxy?.host?.trim().orEmpty()
+        val port = defaultProxy?.port ?: -1
+        if (host.isNotEmpty() && port in 1..65535) {
+            return mapOf(
+                "host" to host,
+                "port" to port,
+                "exclusionList" to defaultProxy?.exclusionList.orEmpty().toList(),
+            )
+        }
+        val propHost = System.getProperty("http.proxyHost")?.trim().orEmpty()
+        val propPort = System.getProperty("http.proxyPort")?.trim()?.toIntOrNull() ?: -1
+        if (propHost.isNotEmpty() && propPort in 1..65535) {
+            val nonProxyHosts =
+                System.getProperty("http.nonProxyHosts")
+                    ?.split("|")
+                    ?.map { it.trim() }
+                    ?.filter { it.isNotEmpty() }
+                    .orEmpty()
+            return mapOf(
+                "host" to propHost,
+                "port" to propPort,
+                "exclusionList" to nonProxyHosts,
+            )
+        }
+        return null
     }
 
     companion object {

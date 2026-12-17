@@ -7,7 +7,7 @@ import 'package:reader/services/comic_download_service/image_integrity.dart';
 import 'package:reader/services/comic_image_files.dart';
 import 'package:reader/services/image_cache.dart';
 import 'package:reader/services/network_client.dart';
-import 'package:reader/services/quic_http_client.dart';
+import 'package:reader/services/network_transport.dart';
 
 /// Bounded image transfer; the caller owns paths, manifests and library indexes.
 class ChapterImageDownloader {

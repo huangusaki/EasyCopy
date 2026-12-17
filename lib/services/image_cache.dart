@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:reader/config/app_config.dart';
+import 'package:reader/services/network_transport.dart';
 
 const int readerPrefetchLimit = 10;
 const int readerPriorityPrefetchLimit = 2;
@@ -48,11 +49,16 @@ class ReaderPrefetchIndex {
 class AppImageCaches {
   AppImageCaches._();
 
+  static final HttpFileService _imageFileService = HttpFileService(
+    httpClient: AppHttpClientFactory.create(),
+  );
+
   static final CacheManager coverCache = CacheManager(
     Config(
       'easy_copy_cover',
       stalePeriod: const Duration(days: 14),
       maxNrOfCacheObjects: 400,
+      fileService: _imageFileService,
     ),
   );
 
@@ -61,6 +67,7 @@ class AppImageCaches {
       'easy_copy_reader',
       stalePeriod: const Duration(days: 30),
       maxNrOfCacheObjects: 1600,
+      fileService: _imageFileService,
     ),
   );
 

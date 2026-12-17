@@ -8,7 +8,7 @@ import 'package:reader/services/debug_trace.dart';
 import 'package:reader/services/frame_jank_logger.dart';
 import 'package:reader/services/host_manager.dart';
 import 'package:reader/services/network_client.dart';
-import 'package:reader/services/quic_http_client.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/site_html_page_parser.dart';
 import 'package:reader/services/site_session.dart';
 

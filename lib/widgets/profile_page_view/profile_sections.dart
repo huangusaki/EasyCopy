@@ -10,6 +10,7 @@ class _SettingsCard extends StatelessWidget {
     required this.chineseConversionMode,
     required this.onChineseConversionModeChanged,
     required this.hostEntry,
+    this.networkEntry,
     required this.versionLabel,
     required this.isCheckingForUpdates,
     required this.onCheckForUpdates,
@@ -24,6 +25,7 @@ class _SettingsCard extends StatelessWidget {
   final ChineseConversionMode chineseConversionMode;
   final ValueChanged<ChineseConversionMode>? onChineseConversionModeChanged;
   final Widget? hostEntry;
+  final Widget? networkEntry;
   final String versionLabel;
   final bool isCheckingForUpdates;
   final VoidCallback? onCheckForUpdates;
@@ -55,6 +57,7 @@ class _SettingsCard extends StatelessWidget {
         ),
       ),
       if (hostEntry != null) hostEntry!,
+      if (networkEntry != null) networkEntry!,
       _SettingsEntryRow(label: '当前版本', valueLabel: versionLabel),
       _SettingsEntryRow(
         label: '已屏蔽',

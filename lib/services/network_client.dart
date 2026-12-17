@@ -7,6 +7,14 @@ import 'package:reader/services/debug_trace.dart';
 class NetworkClient {
   NetworkClient._();
 
+  static final Expando<bool> _timedOutRequests = Expando<bool>(
+    'easy_copy_timed_out_request',
+  );
+
+  /// 供传输层判断某次请求中止是否源自业务超时（而非用户主动取消）。
+  static bool isRequestTimedOut(http.BaseRequest request) =>
+      _timedOutRequests[request] == true;
+
   static const Duration apiTimeout = Duration(seconds: 10);
   static const Duration htmlTimeout = Duration(seconds: 12);
   static const Duration imageTimeout = Duration(seconds: 18);
@@ -108,7 +116,10 @@ class NetworkClient {
         .timeout(
           timeout,
           onTimeout: () {
-            abort.complete();
+            _timedOutRequests[request] = true;
+            if (!abort.isCompleted) {
+              abort.complete();
+            }
             throw TimeoutException('Request timed out: $uri', timeout);
           },
         );

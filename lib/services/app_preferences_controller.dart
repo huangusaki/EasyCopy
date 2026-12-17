@@ -38,6 +38,8 @@ class AppPreferencesController extends ChangeNotifier {
   ShortcutPreferences get shortcutPreferences =>
       _preferences.shortcutPreferences;
 
+  NetworkPreferences get networkPreferences => _preferences.networkPreferences;
+
   ProfileCollectionSort get profileCollectionSort =>
       _preferences.profileCollectionSort;
 
@@ -97,6 +99,16 @@ class AppPreferencesController extends ChangeNotifier {
     return _updatePreferences(
       (AppPreferences current) => current.copyWith(
         shortcutPreferences: transform(current.shortcutPreferences),
+      ),
+    );
+  }
+
+  Future<void> updateNetworkPreferences(
+    NetworkPreferences Function(NetworkPreferences current) transform,
+  ) {
+    return _updatePreferences(
+      (AppPreferences current) => current.copyWith(
+        networkPreferences: transform(current.networkPreferences),
       ),
     );
   }

@@ -4,11 +4,13 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/http.dart' as http;
 import 'package:reader/config/app_config.dart';
 import 'package:reader/services/debug_trace.dart';
+import 'package:reader/services/network_transport.dart';
 
 class NetworkDiagnostics {
   NetworkDiagnostics._();
 
   static const Duration _timeout = Duration(seconds: 10);
+  static final http.Client _client = AppHttpClientFactory.create();
 
   static Future<void> probeImage(
     String url, {
@@ -29,7 +31,7 @@ class NetworkDiagnostics {
 
     final Stopwatch stopwatch = Stopwatch()..start();
     try {
-      final http.Response response = await http
+      final http.Response response = await _client
           .get(
             uri,
             headers: <String, String>{

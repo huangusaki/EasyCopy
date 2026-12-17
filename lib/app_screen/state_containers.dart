@@ -97,6 +97,7 @@ class AppShellState {
   Future<void>? bootstrapTask;
   final Set<ShellAction> busyActions = {};
   DownloadPreferences? lastDownloadPrefs;
+  NetworkPreferences? lastNetworkPrefs;
   bool isFailingOver = false;
   bool isReaderExitTransitionActive = false;
   DateTime? backToExitPromptedAt;

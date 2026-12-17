@@ -8,17 +8,23 @@ import 'package:reader/models/app_preferences.dart';
 import 'package:reader/models/blocked_content.dart';
 import 'package:reader/models/page_models.dart';
 import 'package:reader/services/chinese_converter.dart';
+import 'package:reader/services/desktop_webview_environment.dart';
 import 'package:reader/services/host_manager.dart';
+import 'package:reader/services/network_transport.dart';
+import 'package:reader/services/system_proxy_resolver.dart';
 import 'package:reader/services/wallpaper_storage.dart';
+import 'package:reader/theme/app_theme.dart';
 import 'package:reader/widgets/comic_grid.dart';
 import 'package:reader/widgets/cover_image.dart';
 import 'package:reader/widgets/cropped_wallpaper_image.dart';
 import 'package:reader/widgets/responsive_layout.dart';
 import 'package:reader/widgets/settings_page_scaffold.dart';
 import 'package:reader/widgets/settings_ui.dart';
+import 'package:reader/widgets/top_notice.dart';
 
 part 'profile_page_view/appearance_wallpaper.dart';
 part 'profile_page_view/host_settings_page.dart';
+part 'profile_page_view/network_settings_page.dart';
 part 'profile_page_view/profile_sections.dart';
 part 'profile_page_view/wallpaper_crop_editor.dart';
 
@@ -77,6 +83,8 @@ class ProfilePageView extends StatelessWidget {
     this.onSelectHost,
     this.onAddHost,
     this.onDeleteHost,
+    this.networkPreferences = const NetworkPreferences(),
+    this.onNetworkPreferencesChanged,
     this.themePreference = AppThemePreference.system,
     this.onThemePreferenceChanged,
     this.wallpaperPreferences = const WallpaperPreferences(),
@@ -123,6 +131,9 @@ class ProfilePageView extends StatelessWidget {
   final FutureOr<void> Function(String value)? onSelectHost;
   final FutureOr<String> Function(String value)? onAddHost;
   final FutureOr<void> Function(String value)? onDeleteHost;
+  final NetworkPreferences networkPreferences;
+  final FutureOr<void> Function(NetworkPreferences next)?
+  onNetworkPreferencesChanged;
   final AppThemePreference themePreference;
   final ValueChanged<AppThemePreference>? onThemePreferenceChanged;
   final WallpaperPreferences wallpaperPreferences;
@@ -359,6 +370,13 @@ class ProfilePageView extends StatelessWidget {
               onSelectHost: onSelectHost,
               onAddHost: onAddHost,
               onDeleteHost: onDeleteHost,
+            )
+          : null,
+      networkEntry: onNetworkPreferencesChanged != null
+          ? _NetworkSettingsEntryRow(
+              preferences: networkPreferences,
+              onChanged: onNetworkPreferencesChanged!,
+              hostManager: hostManager,
             )
           : null,
       versionLabel: versionLabel,

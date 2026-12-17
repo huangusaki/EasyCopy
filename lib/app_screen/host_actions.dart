@@ -234,6 +234,13 @@ extension _AppScreenHostActions on _AppScreenState {
       'network is unreachable',
       'software caused connection abort',
       'failed to connect',
+      'rhttpconnectionexception',
+      'rhttptimeoutexception',
+      'timed out',
+      'unexpected eof',
+      'broken pipe',
+      'dns error',
+      'failed to lookup address',
     ];
     return networkErrorKeywords.any(normalized.contains);
   }
@@ -270,7 +277,6 @@ extension _AppScreenHostActions on _AppScreenState {
       return;
     }
     if (PlatformCapabilities.supportsDesktopWebView) {
-      _services.desktopPageExtractor.invalidateCookiePriming();
       await DesktopWebViewEnvironment.instance.clearCookies();
     }
   }

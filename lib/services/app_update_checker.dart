@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:reader/services/network_transport.dart';
 
 class AppUpdateCheckException implements Exception {
   AppUpdateCheckException(this.message);
@@ -28,7 +29,8 @@ class AppUpdateInfo {
 }
 
 class AppUpdateChecker {
-  AppUpdateChecker({http.Client? client}) : _client = client ?? http.Client();
+  AppUpdateChecker({http.Client? client})
+    : _client = client ?? AppHttpClientFactory.create();
 
   static final AppUpdateChecker instance = AppUpdateChecker();
   static final Uri repositoryUri = Uri.parse(
