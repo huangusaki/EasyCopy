@@ -208,6 +208,12 @@ extension _ReaderSettingsSheet on ReaderScreenState {
             onChanged: (value) =>
                 update((current) => current.copyWith(tapToTurnPage: value)),
           ),
+          SettingsSwitchRow(
+            label: '双击放大',
+            value: preferences.doubleTapToZoom,
+            onChanged: (value) =>
+                update((current) => current.copyWith(doubleTapToZoom: value)),
+          ),
           if (platform.isAndroidSupported)
             SettingsSwitchRow(
               label: '屏幕常亮',

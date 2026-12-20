@@ -14,6 +14,7 @@ import 'package:reader/reader/internal/reader_book_layout.dart';
 import 'package:reader/reader/internal/reader_comment_layout.dart';
 import 'package:reader/reader/reader_book.dart';
 import 'package:reader/reader/reader_controller.dart';
+import 'package:reader/reader/reader_controller/zoom_state.dart';
 import 'package:reader/reader/reader_image.dart';
 import 'package:reader/reader/reader_pinch_zoom.dart';
 import 'package:reader/reader/reader_progress_seek_bar.dart';
@@ -36,6 +37,9 @@ part 'reader_screen/comment_cloud.dart';
 part 'reader_screen/settings_sheet.dart';
 
 const Duration _readerExitFadeDuration = Duration(milliseconds: 220);
+const Duration _doubleTapZoomDuration = Duration(milliseconds: 220);
+const Duration _doubleTapWindow = Duration(milliseconds: 180);
+const double _doubleTapMaxDistance = 40;
 const double _uiToggleInsetRatio = 0.075;
 const double _tapTurnSideZoneRatio = 0.33;
 const double _settingsDismissDistance = 72;
@@ -89,12 +93,23 @@ class ReaderScreen extends StatefulWidget {
   State<ReaderScreen> createState() => ReaderScreenState();
 }
 
-class ReaderScreenState extends State<ReaderScreen> {
+class ReaderScreenState extends State<ReaderScreen>
+    with SingleTickerProviderStateMixin {
   late final ReaderController _controller;
+  late final AnimationController _doubleTapZoomController;
   final ScrollController _settingsSheetScrollController = ScrollController();
   GlobalKey<ReaderBookState> _bookKey = GlobalKey<ReaderBookState>();
   double _instantPageDragDx = 0;
   int _networkImageRevision = 0;
+  Timer? _singleTapTimer;
+  Offset? _pendingSingleTapPosition;
+  double _zoomAnimStartScale = 1.0;
+  double _zoomAnimEndScale = 1.0;
+  double _zoomAnimStartPanX = 0;
+  double _zoomAnimEndPanX = 0;
+  double _zoomAnimStartPanY = 0;
+  double _zoomAnimEndPanY = 0;
+  bool _zoomAnimTargetZoomed = false;
 
   ReaderController get controller => _controller;
 
@@ -103,6 +118,10 @@ class ReaderScreenState extends State<ReaderScreen> {
   @override
   void initState() {
     super.initState();
+    _doubleTapZoomController = AnimationController(
+      vsync: this,
+      duration: _doubleTapZoomDuration,
+    )..addListener(_handleDoubleTapZoomTick);
     _controller = ReaderController(
       preferencesController: widget.services.preferencesController,
       progressStore: widget.services.progressStore,
@@ -142,6 +161,8 @@ class ReaderScreenState extends State<ReaderScreen> {
   void didUpdateWidget(covariant ReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.page, widget.page)) {
+      _cancelPendingSingleTap();
+      _stopDoubleTapZoomAnimation();
       if (oldWidget.page.uri != widget.page.uri) {
         _bookKey = GlobalKey<ReaderBookState>();
       }
@@ -163,6 +184,9 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   @override
   void dispose() {
+    _cancelPendingSingleTap();
+    _doubleTapZoomController.removeListener(_handleDoubleTapZoomTick);
+    _doubleTapZoomController.dispose();
     _settingsSheetScrollController.dispose();
     _controller.dispose();
     super.dispose();
@@ -171,6 +195,94 @@ class ReaderScreenState extends State<ReaderScreen> {
   void _showNotice(String message) {
     if (!mounted) return;
     TopNotice.show(context, message, tone: TopNotice.toneForMessage(message));
+  }
+
+  void _cancelPendingSingleTap() {
+    _singleTapTimer?.cancel();
+    _singleTapTimer = null;
+    _pendingSingleTapPosition = null;
+  }
+
+  void _stopDoubleTapZoomAnimation() {
+    if (_doubleTapZoomController.isAnimating) {
+      _doubleTapZoomController.stop();
+    }
+  }
+
+  void _handlePinchZoomStart() {
+    _cancelPendingSingleTap();
+    _stopDoubleTapZoomAnimation();
+    _controller.handlePinchZoomStart();
+  }
+
+  void _handleDoubleTapZoomTick() {
+    if (!mounted) return;
+    final double rawT = _doubleTapZoomController.value;
+    final double t = Curves.easeOutCubic.transform(rawT);
+    final double nextScale =
+        ui.lerpDouble(_zoomAnimStartScale, _zoomAnimEndScale, t) ??
+        _zoomAnimEndScale;
+    final double nextPanX =
+        ui.lerpDouble(_zoomAnimStartPanX, _zoomAnimEndPanX, t) ??
+        _zoomAnimEndPanX;
+    final double nextPanY =
+        ui.lerpDouble(_zoomAnimStartPanY, _zoomAnimEndPanY, t) ??
+        _zoomAnimEndPanY;
+    final bool finished = rawT >= 1.0;
+    _controller.setZoomTransform(
+      scale: finished ? _zoomAnimEndScale : nextScale,
+      panOffsetX: finished ? _zoomAnimEndPanX : nextPanX,
+      panOffsetY: finished ? _zoomAnimEndPanY : nextPanY,
+      zoomed: finished ? _zoomAnimTargetZoomed : true,
+    );
+  }
+
+  void _animateDoubleTapZoom({
+    required double targetScale,
+    required double targetPanX,
+    required double targetPanY,
+    required bool targetZoomed,
+  }) {
+    _stopDoubleTapZoomAnimation();
+    _zoomAnimStartScale = _controller.zoomScale;
+    _zoomAnimEndScale = targetScale;
+    _zoomAnimStartPanX = _controller.panOffsetX;
+    _zoomAnimEndPanX = targetPanX;
+    _zoomAnimStartPanY = _controller.panOffsetY;
+    _zoomAnimEndPanY = targetPanY;
+    _zoomAnimTargetZoomed = targetZoomed;
+    _doubleTapZoomController.forward(from: 0);
+  }
+
+  void _triggerDoubleTapZoomIn({
+    required Offset focalPoint,
+    required Size viewportSize,
+  }) {
+    const double targetScale = ReaderZoomController.doubleTapTargetScale;
+    final ({double x, double y}) targetPan =
+        ReaderZoomController.computeDoubleTapPanOffset(
+          focalX: focalPoint.dx,
+          focalY: focalPoint.dy,
+          viewportWidth: viewportSize.width,
+          viewportHeight: viewportSize.height,
+          targetScale: targetScale,
+        );
+    _animateDoubleTapZoom(
+      targetScale: targetScale,
+      targetPanX: targetPan.x,
+      targetPanY: targetPan.y,
+      targetZoomed: true,
+    );
+  }
+
+  void _triggerDoubleTapZoomReset() {
+    _cancelPendingSingleTap();
+    _animateDoubleTapZoom(
+      targetScale: 1.0,
+      targetPanX: 0,
+      targetPanY: 0,
+      targetZoomed: false,
+    );
   }
 
   void _handleReaderTapUp(TapUpDetails details) {
@@ -184,6 +296,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     final double viewportHeight = renderBox != null && renderBox.hasSize
         ? renderBox.size.height
         : details.localPosition.dy * 2;
+    final Size viewportSize = Size(viewportWidth, viewportHeight);
     final double dx = details.localPosition.dx;
     final double dy = details.localPosition.dy;
     final ReaderPreferences preferences = _controller.preferences;
@@ -191,22 +304,78 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (preferences.tapToTurnPage) {
       final double sideZoneWidth = viewportWidth * _tapTurnSideZoneRatio;
       if (dx <= sideZoneWidth) {
+        _cancelPendingSingleTap();
         _handleTapPageTurn(tappedLeft: true);
         return;
       }
       if (dx >= viewportWidth - sideZoneWidth) {
+        _cancelPendingSingleTap();
         _handleTapPageTurn(tappedLeft: false);
         return;
       }
-      _handleReaderMenuTap(dy <= viewportHeight * 0.5);
+    }
+
+    final bool isOnCommentPage =
+        _controller.isPaged &&
+        _controller.currentPageIndex >= widget.page.imageUrls.length;
+    final bool canDoubleTapZoom =
+        preferences.doubleTapToZoom &&
+        widget.page.imageUrls.isNotEmpty &&
+        !isOnCommentPage;
+    if (!canDoubleTapZoom) {
+      _cancelPendingSingleTap();
+      _dispatchNonEdgeSingleTap(
+        dx: dx,
+        dy: dy,
+        viewportSize: viewportSize,
+        preferences: preferences,
+      );
       return;
     }
 
-    final double uiToggleInsetWidth = viewportWidth * _uiToggleInsetRatio;
-    if (dx <= uiToggleInsetWidth || dx >= viewportWidth - uiToggleInsetWidth) {
+    final Offset? previousPos = _pendingSingleTapPosition;
+    if (_singleTapTimer != null &&
+        previousPos != null &&
+        (previousPos - details.localPosition).distance <=
+            _doubleTapMaxDistance) {
+      _cancelPendingSingleTap();
+      _triggerDoubleTapZoomIn(
+        focalPoint: details.localPosition,
+        viewportSize: viewportSize,
+      );
       return;
     }
-    _handleReaderMenuTap(dy <= viewportHeight * 0.5);
+
+    _cancelPendingSingleTap();
+    _pendingSingleTapPosition = details.localPosition;
+    _singleTapTimer = Timer(_doubleTapWindow, () {
+      _cancelPendingSingleTap();
+      if (!mounted || _controller.isZoomGestureLocked) return;
+      _dispatchNonEdgeSingleTap(
+        dx: dx,
+        dy: dy,
+        viewportSize: viewportSize,
+        preferences: _controller.preferences,
+      );
+    });
+  }
+
+  void _dispatchNonEdgeSingleTap({
+    required double dx,
+    required double dy,
+    required Size viewportSize,
+    required ReaderPreferences preferences,
+  }) {
+    if (preferences.tapToTurnPage) {
+      _handleReaderMenuTap(dy <= viewportSize.height * 0.5);
+      return;
+    }
+    final double uiToggleInsetWidth = viewportSize.width * _uiToggleInsetRatio;
+    if (dx <= uiToggleInsetWidth ||
+        dx >= viewportSize.width - uiToggleInsetWidth) {
+      return;
+    }
+    _handleReaderMenuTap(dy <= viewportSize.height * 0.5);
   }
 
   void _handleReaderMenuTap(bool isTopHalf) {
@@ -1012,8 +1181,12 @@ class ReaderScreenState extends State<ReaderScreen> {
           readerContent = GestureDetector(
             behavior: HitTestBehavior.opaque,
             dragStartBehavior: DragStartBehavior.down,
+            onDoubleTap: _controller.preferences.doubleTapToZoom
+                ? _triggerDoubleTapZoomReset
+                : null,
             onPanUpdate: (DragUpdateDetails details) {
               if (_controller.isScaleGestureActive) return;
+              _stopDoubleTapZoomAnimation();
               final Size screenSize = MediaQuery.sizeOf(context);
               final double maxPanX =
                   screenSize.width * (_controller.zoomScale - 1) / 2;
@@ -1105,7 +1278,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                   children: <Widget>[
                     Positioned.fill(
                       child: ReaderPinchZoomDetector(
-                        onPinchStart: _controller.handlePinchZoomStart,
+                        onPinchStart: _handlePinchZoomStart,
                         onPinchUpdate: _controller.handlePinchZoomUpdate,
                         onPinchEnd: _controller.handlePinchZoomEnd,
                         child: readerContent,

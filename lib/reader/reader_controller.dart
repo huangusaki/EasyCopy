@@ -1112,6 +1112,22 @@ class ReaderController extends ChangeNotifier {
     _mutateZoom(() => _zoom.updatePanOffset(x: x, y: y));
   }
 
+  void setZoomTransform({
+    required double scale,
+    required double panOffsetX,
+    required double panOffsetY,
+    required bool zoomed,
+  }) {
+    _mutateZoom(
+      () => _zoom.setZoomTransform(
+        scale: scale,
+        panOffsetX: panOffsetX,
+        panOffsetY: panOffsetY,
+        zoomed: zoomed,
+      ),
+    );
+  }
+
   void handleZoomedOverscroll(ReaderPageData page, double overscrollDy) {
     final bool hasPreviousChapter = page.prevHref.trim().isNotEmpty;
     final bool hasNextChapter = page.nextHref.trim().isNotEmpty;

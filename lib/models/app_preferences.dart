@@ -306,6 +306,7 @@ class ReaderPreferences {
     this.showChapterComments = true,
     this.disablePageTransitionAnimation = false,
     this.tapToTurnPage = false,
+    this.doubleTapToZoom = true,
     this.bookMode = false,
   });
 
@@ -346,6 +347,7 @@ class ReaderPreferences {
       disablePageTransitionAnimation:
           (json['disablePageTransitionAnimation'] as bool?) ?? false,
       tapToTurnPage: (json['tapToTurnPage'] as bool?) ?? false,
+      doubleTapToZoom: (json['doubleTapToZoom'] as bool?) ?? true,
       bookMode: (json['bookMode'] as bool?) ?? false,
     );
   }
@@ -365,6 +367,7 @@ class ReaderPreferences {
   final bool showChapterComments;
   final bool disablePageTransitionAnimation;
   final bool tapToTurnPage;
+  final bool doubleTapToZoom;
   final bool bookMode;
 
   bool get isPaged =>
@@ -387,6 +390,7 @@ class ReaderPreferences {
     bool? showChapterComments,
     bool? disablePageTransitionAnimation,
     bool? tapToTurnPage,
+    bool? doubleTapToZoom,
     bool? bookMode,
   }) {
     return ReaderPreferences(
@@ -407,6 +411,7 @@ class ReaderPreferences {
       disablePageTransitionAnimation:
           disablePageTransitionAnimation ?? this.disablePageTransitionAnimation,
       tapToTurnPage: tapToTurnPage ?? this.tapToTurnPage,
+      doubleTapToZoom: doubleTapToZoom ?? this.doubleTapToZoom,
       bookMode: bookMode ?? this.bookMode,
     );
   }
@@ -428,6 +433,7 @@ class ReaderPreferences {
       'showChapterComments': showChapterComments,
       'disablePageTransitionAnimation': disablePageTransitionAnimation,
       'tapToTurnPage': tapToTurnPage,
+      'doubleTapToZoom': doubleTapToZoom,
       'bookMode': bookMode,
     };
   }
