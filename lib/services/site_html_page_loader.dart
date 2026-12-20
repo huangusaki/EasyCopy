@@ -13,9 +13,18 @@ import 'package:reader/services/site_html_page_parser.dart';
 import 'package:reader/services/site_session.dart';
 
 class SiteHtmlPageLoadException implements Exception {
-  SiteHtmlPageLoadException(this.message);
+  SiteHtmlPageLoadException(this.message, {this.statusCode});
 
   final String message;
+  final int? statusCode;
+
+  /// 仅临时性网关或服务端拥塞允许静默重试，4xx 及业务结构错误视为永久失败。
+  bool get isTransient =>
+      statusCode == 408 ||
+      statusCode == 500 ||
+      statusCode == 502 ||
+      statusCode == 503 ||
+      statusCode == 504;
 
   @override
   String toString() => message;
@@ -154,6 +163,7 @@ class SiteHtmlPageLoader {
       if (response.statusCode >= 400) {
         throw SiteHtmlPageLoadException(
           '页面请求失败：${response.statusCode} ${currentUri.path}',
+          statusCode: response.statusCode,
         );
       }
 

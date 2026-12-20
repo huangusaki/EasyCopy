@@ -22,7 +22,7 @@ extension _AppScreenBootstrapActions on _AppScreenState {
     if (networkPreferencesChanged) {
       NetworkTransportManager.instance.applyPreferences(nextNetworkPreferences);
       if (_shell.bootstrapReady) {
-        unawaited(_reachability.check());
+        unawaited(_recoverAfterNetworkChange());
       }
     }
 

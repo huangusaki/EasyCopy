@@ -39,6 +39,7 @@ class AppScreenServices {
     PageCacheStore? pageCacheStore,
     SiteHtmlPageLoader? siteHtmlPageLoader,
     SitePageSource? htmlPageSource,
+    DateTime Function() now = DateTime.now,
   }) {
     final HostManager resolvedHostManager = hostManager ?? HostManager.instance;
     final SiteSession resolvedSession = session ?? SiteSession.instance;
@@ -89,6 +90,7 @@ class AppScreenServices {
                         hostManager: resolvedHostManager,
                       )),
           ),
+      now: now,
     );
   }
 
@@ -106,6 +108,7 @@ class AppScreenServices {
     required this.downloadQueueStore,
     required this.pageCacheStore,
     required this.htmlPageSource,
+    required this.now,
   });
 
   final HostManager hostManager;
@@ -121,6 +124,7 @@ class AppScreenServices {
   final DownloadQueueStore downloadQueueStore;
   final PageCacheStore pageCacheStore;
   final SitePageSource htmlPageSource;
+  final DateTime Function() now;
 
   ReaderScreenServices createReaderServices(
     AppPreferencesController preferencesController,

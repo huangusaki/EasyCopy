@@ -48,7 +48,15 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     required int targetTabIndex,
     required NavigationIntent intent,
     required bool preserveVisiblePage,
+    bool preserveSilentRetry = false,
   }) {
+    if (preserveSilentRetry) {
+      _shell.silentRetry.pauseTimer();
+    } else {
+      _shell.silentRetry.reset();
+      _shell.clearRecoverableError();
+      _shell.currentLoadStartedAt = _services.now();
+    }
     final Uri targetUri = AppConfig.rewriteToCurrentHost(uri);
     final NavigationRequestContext requestContext =
         _createNavigationRequestContext(
@@ -236,6 +244,8 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       _recordDiscardedMutation(requestContext, phase: 'apply-page');
       return false;
     }
+    _shell.silentRetry.reset();
+    _shell.clearRecoverableError();
     final resolvedPage = page is ProfilePageData && visibleUri != null
         ? page.copyWith(
             uri: AppConfig.rewriteToCurrentHost(visibleUri).toString(),
@@ -310,6 +320,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     Uri uri, {
     bool bypassCache = false,
     bool preserveVisiblePage = false,
+    bool preserveSilentRetry = false,
     bool skipPersistVisiblePageState = false,
     NavigationIntent historyMode = NavigationIntent.push,
     int? sourceTabIndex,
@@ -360,6 +371,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
           resolveNavigationTabIndex(targetUri, sourceTabIndex: sourceTabIndex),
       intent: historyMode,
       preserveVisiblePage: preserveVisiblePage,
+      preserveSilentRetry: preserveSilentRetry,
     );
     if (imported) {
       await _loadLocalComicPage(targetUri, requestContext: request);
@@ -430,6 +442,19 @@ extension _AppScreenPageLoadActions on _AppScreenState {
           _finishOfflineMiss(request);
         }
         return;
+      }
+      if (profile == ProfileSubview.root && _page == null) {
+        // 先展示本地“我的”页，保证远程接口异常或慢网时仍可随时进入网络设置。
+        final ProfilePageData localPlaceholder = await _services
+            .localProfilePageLoader
+            .loadLocalProfile(targetUri, authScope: key.authScope);
+        if (!preparation.isCurrent) return;
+        _mutateOwnedRequestEntry(
+          request,
+          (PrimaryTabRouteEntry entry) =>
+              entry.copyWith(page: localPlaceholder),
+          phase: 'profile-local-placeholder',
+        );
       }
       final requestUri = AppConfig.rewriteToCurrentHost(targetUri);
       failedHost = requestUri.host;
@@ -648,6 +673,40 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       _ => '页面暂时无法加载，请稍后重试。',
     };
     final page = _page;
+    final bool isProfileRootPlaceholder =
+        page is ProfilePageData &&
+        page.isLoggedIn &&
+        page.user == null &&
+        AppConfig.profileSubviewForUri(_currentUri) == ProfileSubview.root;
+    final bool isTransientError = _isTransientNetworkError(error);
+    final bool shouldSilentRetry =
+        (page == null || isProfileRootPlaceholder) &&
+        failedHost != null &&
+        !_reachability.isOffline &&
+        isTransientError;
+    if (shouldSilentRetry) {
+      // 仅对可恢复的瞬态网络错误保持加载态静默重试，达到次数或总时长上限后自动落盘错误页。
+      unawaited(
+        _checkFailedRequest(
+          requestContext,
+          failedHost,
+          error: error,
+          silentRetryFallbackMessage: message,
+        ),
+      );
+      return;
+    }
+    _shell.silentRetry.reset();
+    if (isTransientError &&
+        failedHost != null &&
+        (page == null || isProfileRootPlaceholder)) {
+      _shell.markRecoverableError(
+        requestContext.targetTabIndex,
+        requestContext.routeKey,
+      );
+    } else {
+      _shell.clearRecoverableError();
+    }
     if (page == null || page is DiscoverPageData || page is ProfilePageData) {
       _finishTabEntryLoading(requestContext, message: message);
     } else {

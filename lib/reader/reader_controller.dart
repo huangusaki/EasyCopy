@@ -1280,6 +1280,8 @@ class ReaderController extends ChangeNotifier {
         previousPreferences.readingDirection !=
             nextPreferences.readingDirection ||
         previousPreferences.pageFit != nextPreferences.pageFit ||
+        (!isBook &&
+            previousPreferences.showPageGap != nextPreferences.showPageGap) ||
         previousPreferences.openingPosition !=
             nextPreferences.openingPosition ||
         previousPreferences.showChapterComments !=

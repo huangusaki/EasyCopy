@@ -8,39 +8,202 @@ extension _AppScreenHostActions on _AppScreenState {
         state == AppLifecycleState.inactive;
   }
 
+  static const List<Duration> _silentRetryDelays = <Duration>[
+    Duration(milliseconds: 1200),
+    Duration(milliseconds: 2500),
+    Duration(seconds: 5),
+  ];
+  static const Duration _silentRetryMaxDuration = Duration(seconds: 30);
+
+  Future<void> _resumeNetworkMonitoring() async {
+    final int token = ++_shell.resumeGeneration;
+    await NetworkTransportManager.instance.refreshNetworkEnvironment();
+    if (!mounted ||
+        !_siteMonitorInForeground ||
+        token != _shell.resumeGeneration ||
+        !_shell.bootstrapReady) {
+      return;
+    }
+    _reachability.start();
+    await _reachability.check();
+    if (!mounted ||
+        !_siteMonitorInForeground ||
+        token != _shell.resumeGeneration) {
+      return;
+    }
+    _triggerImmediateRecoveryIfNeeded();
+  }
+
+  Future<void> _recoverAfterNetworkChange() async {
+    await _reachability.check();
+    if (!mounted || !_shell.bootstrapReady) {
+      return;
+    }
+    _triggerImmediateRecoveryIfNeeded();
+  }
+
+  void _triggerImmediateRecoveryIfNeeded() {
+    if (!mounted || _reachability.isOffline || !_currentPageUsesSite) {
+      return;
+    }
+    final int tabIndex = _nav.selectedIndex;
+    final String routeKey = _currentEntry.routeKey;
+    final bool hasSilentRetry = _shell.silentRetry.isPendingFor(
+      tabIndex,
+      routeKey,
+    );
+    final bool hasRecoverableError =
+        !_isLoading &&
+        _errorMessage != null &&
+        _shell.hasRecoverableErrorFor(tabIndex, routeKey);
+    if (!hasSilentRetry && !hasRecoverableError) {
+      return;
+    }
+    _shell.silentRetry.reset();
+    _shell.clearRecoverableError();
+    unawaited(_reloadCurrentRoute(bypassCache: true));
+  }
+
+  bool _scheduleSilentRetry(
+    NavigationRequestContext request, {
+    bool pausedInBackground = false,
+  }) {
+    if (_reachability.isOffline ||
+        !_canCommitRequest(request) ||
+        !_currentPageUsesSite) {
+      return false;
+    }
+    final SilentRetryState retry = _shell.silentRetry;
+    final DateTime now = _services.now();
+    retry.beginCycle(
+      tabIndex: request.targetTabIndex,
+      routeKey: request.routeKey,
+      startedAt: _shell.currentLoadStartedAt ?? now,
+    );
+    final Duration elapsed = now.difference(retry.startedAt!);
+    if (retry.attempts >= _silentRetryDelays.length ||
+        elapsed >= _silentRetryMaxDuration) {
+      return false;
+    }
+    if (pausedInBackground || !_siteMonitorInForeground) {
+      retry.pauseTimer();
+      return true;
+    }
+    final Duration delay = _silentRetryDelays[retry.attempts];
+    if (elapsed + delay > _silentRetryMaxDuration) {
+      return false;
+    }
+    retry.attempts += 1;
+    retry.pauseTimer();
+    retry.timer = Timer(delay, () {
+      retry.timer = null;
+      if (!_siteMonitorInForeground ||
+          _reachability.isOffline ||
+          !_canCommitRequest(request)) {
+        return;
+      }
+      DebugTrace.log('page.silent_retry', <String, Object?>{
+        'uri': _currentUri.toString(),
+        'attempt': retry.attempts,
+      });
+      unawaited(
+        _reloadCurrentRoute(bypassCache: true, preserveSilentRetry: true),
+      );
+    });
+    return true;
+  }
+
   Future<void> _checkFailedRequest(
     NavigationRequestContext request,
     String failedHost, {
     required Object error,
+    String? silentRetryFallbackMessage,
   }) async {
+    final bool allowSilentRetry = silentRetryFallbackMessage != null;
     bool stillCurrent() =>
         _siteMonitorInForeground &&
         !_reachability.isOffline &&
         _canCommitRequest(request);
-    final failedDuringFailover = _shell.isFailingOver;
-    await _reachability.check();
-    if (failedDuringFailover || !stillCurrent() || _shell.isFailingOver) return;
-    final hosts = _services.hostManager;
-    _shell.isFailingOver = true;
-    try {
-      // 入口能响应 HEAD 时，实际页面仍可能遇到连接错误，沿用备用域名测速。
-      bool canFailOver() =>
-          hosts.currentHost == failedHost && hosts.sessionPinnedHost == null;
-      if (canFailOver() && _isRecoverableNetworkError(error.toString())) {
-        await hosts.refreshProbes(force: true);
-        if (stillCurrent() && canFailOver()) {
-          await hosts.failover(refresh: false);
-        }
+
+    void finishAsRecoverableError() {
+      if (!allowSilentRetry || !_canCommitRequest(request)) {
+        return;
       }
-      if (!stillCurrent() || hosts.currentHost == failedHost) return;
-      await _syncHostCookies();
-      if (!stillCurrent()) return;
-      _showNotice('已切换到备用站点');
-      await _reloadCurrentRoute(bypassCache: true);
-    } catch (error) {
-      DebugTrace.log('host.recovery_failed', {'error': error.toString()});
-    } finally {
-      _shell.isFailingOver = false;
+      _shell.silentRetry.reset();
+      _shell.markRecoverableError(request.targetTabIndex, request.routeKey);
+      _finishTabEntryLoading(request, message: silentRetryFallbackMessage);
+    }
+
+    final bool failedDuringFailover = _shell.isFailingOver;
+    await _reachability.check();
+    if (_reachability.isOffline || !_canCommitRequest(request)) {
+      return;
+    }
+    if (!_siteMonitorInForeground) {
+      if (allowSilentRetry &&
+          !_scheduleSilentRetry(request, pausedInBackground: true)) {
+        finishAsRecoverableError();
+      }
+      return;
+    }
+
+    // 同一页面的单轮静默恢复最多切站一次，避免多域名之间反复切换。
+    final bool canTryFailover =
+        !failedDuringFailover &&
+        !_shell.isFailingOver &&
+        !(allowSilentRetry && _shell.silentRetry.didFailover);
+    if (canTryFailover) {
+      final hosts = _services.hostManager;
+      _shell.isFailingOver = true;
+      bool switchedHost = false;
+      try {
+        // 入口能响应 HEAD 时，实际页面仍可能遇到连接错误，沿用备用域名测速。
+        bool canFailOver() =>
+            hosts.currentHost == failedHost && hosts.sessionPinnedHost == null;
+        if (canFailOver() && _isTransientNetworkError(error)) {
+          await hosts.refreshProbes(force: true);
+          if (stillCurrent() && canFailOver()) {
+            await hosts.failover(refresh: false);
+          }
+        }
+        if (stillCurrent() && hosts.currentHost != failedHost) {
+          await _syncHostCookies();
+          if (stillCurrent()) {
+            switchedHost = true;
+            _showNotice('已切换到备用站点');
+            if (allowSilentRetry) {
+              _shell.silentRetry.beginCycle(
+                tabIndex: request.targetTabIndex,
+                routeKey: request.routeKey,
+                startedAt: _shell.currentLoadStartedAt ?? _services.now(),
+              );
+              _shell.silentRetry.didFailover = true;
+              _shell.silentRetry.pauseTimer();
+              await _reloadCurrentRoute(
+                bypassCache: true,
+                preserveSilentRetry: true,
+              );
+            } else {
+              _shell.silentRetry.reset();
+              await _reloadCurrentRoute(bypassCache: true);
+            }
+          }
+        }
+      } catch (error) {
+        DebugTrace.log('host.recovery_failed', {'error': error.toString()});
+      } finally {
+        _shell.isFailingOver = false;
+      }
+      if (switchedHost) {
+        return;
+      }
+    }
+
+    if (allowSilentRetry &&
+        !_reachability.isOffline &&
+        _canCommitRequest(request) &&
+        !_scheduleSilentRetry(request)) {
+      finishAsRecoverableError();
     }
   }
 
@@ -53,6 +216,8 @@ extension _AppScreenHostActions on _AppScreenState {
 
   void _handleReachabilityChanged(bool offline) {
     if (!mounted) return;
+    _shell.silentRetry.reset();
+    _shell.clearRecoverableError();
     final usesSite = _currentPageUsesSite;
     final reload =
         usesSite &&
@@ -73,10 +238,14 @@ extension _AppScreenHostActions on _AppScreenState {
     }
   }
 
-  Future<void> _reloadCurrentRoute({required bool bypassCache}) => _loadUri(
+  Future<void> _reloadCurrentRoute({
+    required bool bypassCache,
+    bool preserveSilentRetry = false,
+  }) => _loadUri(
     _currentUri,
     bypassCache: bypassCache,
     preserveVisiblePage: _page != null,
+    preserveSilentRetry: preserveSilentRetry,
     targetTabIndexOverride: _nav.selectedIndex,
     historyMode: NavigationIntent.preserve,
   );
@@ -212,9 +381,28 @@ extension _AppScreenHostActions on _AppScreenState {
     TopNotice.show(context, message, tone: TopNotice.toneForMessage(message));
   }
 
-  bool _isRecoverableNetworkError(String message) {
+  bool _isNonRetryableClientError(Object error) {
+    if (error is HandshakeException || error is RequestAbortedException) {
+      return true;
+    }
+    if (error is RhttpWrappedClientException) {
+      final RhttpException inner = error.rhttpException;
+      return inner is RhttpCancelException ||
+          inner is RhttpInvalidCertificateException;
+    }
+    if (error is ClientException) {
+      final String message = error.message;
+      return message.contains('未配置有效的自定义代理地址') ||
+          message.contains('不支持代理协议') ||
+          message.contains('HTTP client has been closed');
+    }
+    return false;
+  }
+
+  /// 仅覆盖 WebView 主框架以字符串形式抛出的底层网络/连接错误。
+  bool _hasTransientNetworkErrorKeyword(String message) {
     final String normalized = message.trim().toLowerCase();
-    const List<String> networkErrorKeywords = <String>[
+    const List<String> keywords = <String>[
       'err_connection_reset',
       'err_connection_closed',
       'err_connection_aborted',
@@ -234,15 +422,28 @@ extension _AppScreenHostActions on _AppScreenState {
       'network is unreachable',
       'software caused connection abort',
       'failed to connect',
-      'rhttpconnectionexception',
-      'rhttptimeoutexception',
       'timed out',
       'unexpected eof',
       'broken pipe',
       'dns error',
       'failed to lookup address',
     ];
-    return networkErrorKeywords.any(normalized.contains);
+    return keywords.any(normalized.contains);
+  }
+
+  /// 区分临时性传输/网关错误与永久性错误（如 403/404/429、证书错误、代理配置错误）。
+  bool _isTransientNetworkError(Object error) {
+    if (_isNonRetryableClientError(error)) {
+      return false;
+    }
+    if (error is SiteHtmlPageLoadException) {
+      return error.isTransient;
+    }
+    return error is TimeoutException ||
+        error is SocketException ||
+        error is HttpException ||
+        error is ClientException ||
+        (error is String && _hasTransientNetworkErrorKeyword(error));
   }
 
   Future<void> _syncHostCookies() async {

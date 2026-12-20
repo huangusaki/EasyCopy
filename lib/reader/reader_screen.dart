@@ -425,39 +425,44 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
+  ({double top, double gap, BoxConstraints bounds, double? fixedHeight})
+  _scrollImageLayout(BuildContext context) {
+    final preferences = _controller.preferences;
+    final showGap = preferences.showPageGap;
+    final screenHeight = preferences.pageFit == ReaderPageFit.fitScreen
+        ? MediaQuery.sizeOf(context).height * 0.72
+        : null;
+    // 无间隔时只限制最大高度，短图按实际比例收紧，避免上下留白。
+    return (
+      top: preferences.fullscreen && showGap ? 0.0 : 8.0,
+      gap: showGap ? 10.0 : 0.0,
+      bounds: BoxConstraints(
+        maxWidth: wideReaderMaxWidth(context, preferences.pageFit),
+        maxHeight: screenHeight ?? double.infinity,
+      ),
+      fixedHeight: showGap ? screenHeight : null,
+    );
+  }
+
   double _estimateOffsetForImage(
     BuildContext context,
     ReaderPageData page,
     int imageIndex,
   ) {
-    final Size screenSize = MediaQuery.sizeOf(context);
-    final ReaderPreferences preferences = _controller.preferences;
-    final bool showGap = preferences.showPageGap;
-    final double topPadding = preferences.fullscreen && showGap ? 0 : 8;
-    final double itemSpacing = showGap ? 10 : 0;
-
-    if (preferences.pageFit == ReaderPageFit.fitScreen) {
-      final double viewportHeight = screenSize.height * 0.72;
-      return topPadding + (viewportHeight + itemSpacing) * imageIndex;
+    final layout = _scrollImageLayout(context);
+    if (layout.fixedHeight case final height?) {
+      return layout.top + (height + layout.gap) * imageIndex;
     }
 
-    double offset = topPadding;
-    final double maxReaderWidth = wideReaderMaxWidth(
-      context,
-      preferences.pageFit,
+    double offset = layout.top;
+    final contentWidth = layout.bounds.constrainWidth(
+      MediaQuery.sizeOf(context).width,
     );
-    final double contentWidth = maxReaderWidth.isFinite
-        ? math.min(screenSize.width, maxReaderWidth)
-        : screenSize.width;
     final Map<String, double> aspectRatios = _controller.imageAspectRatios;
     for (int index = 0; index < imageIndex; index += 1) {
-      final String imageUrl = page.imageUrls[index];
-      final double rawAspectRatio = aspectRatios[imageUrl] ?? 0.72;
-      final double safeAspectRatio =
-          rawAspectRatio.isFinite && rawAspectRatio > 0.05
-          ? rawAspectRatio
-          : 0.72;
-      offset += (contentWidth / safeAspectRatio) + itemSpacing;
+      final ratio = aspectRatios[page.imageUrls[index]] ?? 0.72;
+      offset +=
+          layout.bounds.constrainHeight(contentWidth / ratio) + layout.gap;
     }
     return offset;
   }
@@ -511,7 +516,7 @@ class ReaderScreenState extends State<ReaderScreen> {
   ) {
     final ReaderPreferences preferences = _controller.preferences;
     final bool showGap = preferences.showPageGap;
-    final double topPadding = preferences.fullscreen && showGap ? 0 : 8;
+    final layout = _scrollImageLayout(context);
     final bool showCommentTail = _controller.shouldShowCommentTailPage(page);
     final bool hasNextChapter = page.nextHref.trim().isNotEmpty;
     final ScrollPhysics scrollPhysics =
@@ -539,7 +544,7 @@ class ReaderScreenState extends State<ReaderScreen> {
         ),
         controller: _controller.scrollController,
         physics: scrollPhysics,
-        padding: EdgeInsets.only(top: topPadding, bottom: 16),
+        padding: EdgeInsets.only(top: layout.top, bottom: 16),
         itemCount:
             page.imageUrls.length + (showCommentTail || hasNextChapter ? 1 : 0),
         itemBuilder: (BuildContext context, int index) {
@@ -550,19 +555,15 @@ class ReaderScreenState extends State<ReaderScreen> {
           }
           return Padding(
             key: _controller.imageItemKeyFor(index),
-            padding: EdgeInsets.only(bottom: showGap ? 10 : 0),
+            padding: EdgeInsets.only(bottom: layout.gap),
             child: Center(
               child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxWidth: wideReaderMaxWidth(context, preferences.pageFit),
-                ),
+                constraints: layout.bounds,
                 child: _buildReaderImageFrame(
                   context,
                   page: page,
                   imageUrl: page.imageUrls[index],
-                  viewportHeight: preferences.pageFit == ReaderPageFit.fitScreen
-                      ? MediaQuery.sizeOf(context).height * 0.72
-                      : null,
+                  viewportHeight: layout.fixedHeight,
                 ),
               ),
             ),
@@ -814,28 +815,26 @@ class ReaderScreenState extends State<ReaderScreen> {
           cacheManager: AppImageCaches.readerCache,
           headers: AppImageCaches.readerImageHeaders(page.uri),
         );
-    return ColoredBox(
-      color:
-          color ??
-          (showGap ? colorScheme.surface : colorScheme.surfaceContainerLowest),
-      child: ReaderChapterImage(
-        key: ValueKey((
-          imageUrl,
-          viewportHeight,
-          localProvider == null ? _networkImageRevision : 0,
-        )),
-        imageProvider: imageProvider,
-        debugUrl: imageUrl,
-        fit: fit,
-        alignment: alignment,
-        viewportHeight: viewportHeight,
-        aspectRatio: _controller.imageAspectRatios[imageUrl],
-        onResolvedAspectRatio: (double aspectRatio) {
-          if (_controller.page?.uri != page.uri) return;
-          _controller.recordImageAspectRatio(imageUrl, aspectRatio);
-        },
-      ),
+    final image = ReaderChapterImage(
+      key: ValueKey((
+        imageUrl,
+        viewportHeight,
+        localProvider == null ? _networkImageRevision : 0,
+      )),
+      imageProvider: imageProvider,
+      debugUrl: imageUrl,
+      fit: fit,
+      alignment: alignment,
+      viewportHeight: viewportHeight,
+      aspectRatio: _controller.imageAspectRatios[imageUrl],
+      onResolvedAspectRatio: (double aspectRatio) {
+        if (_controller.page?.uri != page.uri) return;
+        _controller.recordImageAspectRatio(imageUrl, aspectRatio);
+      },
     );
+    // 无间隔时共用阅读器底色，逐张绘制的底色会在非整像素边界盖住上一张图。
+    if (!showGap && color == null) return image;
+    return ColoredBox(color: color ?? colorScheme.surface, child: image);
   }
 
   Widget _buildReaderPagedPageBody(

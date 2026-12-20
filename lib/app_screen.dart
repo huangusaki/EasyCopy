@@ -7,7 +7,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:http/http.dart' show ClientException;
+import 'package:http/http.dart' show ClientException, RequestAbortedException;
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:reader/app_screen/dependencies.dart';
 import 'package:reader/app_screen/detail_chapter_controller.dart';
@@ -83,6 +83,7 @@ import 'package:reader/widgets/desktop/desktop_title_bar.dart';
 import 'package:reader/widgets/desktop/keyboard_shortcuts_page.dart';
 import 'package:reader/widgets/discover_results_sliver.dart';
 import 'package:reader/widgets/download_management_page.dart';
+import 'package:reader/widgets/ios_back_gesture.dart';
 import 'package:reader/widgets/mobile_floating_nav_bar.dart';
 import 'package:reader/widgets/mobile_search_field.dart';
 import 'package:reader/widgets/motion.dart';
@@ -94,6 +95,12 @@ import 'package:reader/widgets/settings_ui.dart';
 import 'package:reader/widgets/standard_bottom_inset.dart';
 import 'package:reader/widgets/tab_switch_gestures.dart';
 import 'package:reader/widgets/top_notice.dart';
+import 'package:rhttp/rhttp.dart'
+    show
+        RhttpCancelException,
+        RhttpException,
+        RhttpInvalidCertificateException,
+        RhttpWrappedClientException;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -293,6 +300,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   void dispose() {
     _readerServices.platformBridge.syncPresentation(null);
     _reachability.stop();
+    _shell.silentRetry.reset();
     WidgetsBinding.instance.removeObserver(this);
     _preferencesController.removeListener(_handlePreferencesChanged);
     _services.readerProgressStore.chapterRevision.removeListener(
@@ -324,11 +332,13 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
     _resumed = state == AppLifecycleState.resumed;
     if (_resumed) {
       unawaited(DisplayModeService.requestHighRefreshRate());
-      unawaited(NetworkTransportManager.instance.refreshNetworkEnvironment());
-      if (_shell.bootstrapReady) _reachability.start();
+      unawaited(_resumeNetworkMonitoring());
       return;
     }
-    if (state != AppLifecycleState.inactive) _reachability.stop();
+    if (state != AppLifecycleState.inactive) {
+      _reachability.stop();
+      _shell.silentRetry.pauseTimer();
+    }
     if (wasResumed) {
       unawaited(
         _ui.readerScreenKey.currentState?.controller.flushProgressPersistence(),
@@ -468,6 +478,10 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
       _isReaderMode ||
       (_errorMessage == null && isReaderChapterUri(_currentUri));
 
+  bool get _showIosBack =>
+      Theme.of(context).platform == TargetPlatform.iOS &&
+      (_tabSessionStore.depth(_nav.selectedIndex) > 1 || _isReaderRoute);
+
   @override
   Widget build(BuildContext context) {
     final SitePage? page = _page;
@@ -572,6 +586,43 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
               right: 0,
               child: DesktopFloatingWindowControls(),
             ),
+          if (_showIosBack) ...[
+            if (isReaderRoute)
+              Positioned(
+                top: 4,
+                left: 8,
+                child: SafeArea(
+                  right: false,
+                  bottom: false,
+                  child: AnimatedOpacity(
+                    opacity: _shell.isReaderExitTransitionActive ? 0 : 1,
+                    duration: _readerExitFadeDuration,
+                    curve: Curves.easeOutCubic,
+                    child: IgnorePointer(
+                      ignoring: _shell.isReaderExitTransitionActive,
+                      child: Material(
+                        color: Colors.black38,
+                        shape: const CircleBorder(),
+                        child: BackButton(
+                          color: Colors.white,
+                          onPressed: _handleBackNavigation,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            IosBackGesture(
+              key: ValueKey((_nav.selectedIndex, _currentEntry.routeKey)),
+              canSwipe: () {
+                if (!_isReaderMode) return true;
+                final reader = _ui.readerScreenKey.currentState;
+                return !_shell.isReaderExitTransitionActive &&
+                    reader?.controller.isZoomGestureLocked != true;
+              },
+              onBack: _handleBackNavigation,
+            ),
+          ],
         ],
       ),
     );

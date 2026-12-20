@@ -91,6 +91,51 @@ class AppLibraryState {
 
 enum ShellAction { hostSettings, checkUpdates, collection }
 
+/// 单页自动静默重连状态：约束重试次数、总等待时长和每轮最多切站一次。
+class SilentRetryState {
+  Timer? timer;
+  int attempts = 0;
+  DateTime? startedAt;
+  int? tabIndex;
+  String? routeKey;
+  bool didFailover = false;
+
+  bool get isTimerActive => timer != null;
+
+  bool isPendingFor(int tabIndex, String routeKey) =>
+      this.tabIndex == tabIndex && this.routeKey == routeKey;
+
+  void beginCycle({
+    required int tabIndex,
+    required String routeKey,
+    required DateTime startedAt,
+  }) {
+    if (isPendingFor(tabIndex, routeKey) && this.startedAt != null) {
+      return;
+    }
+    pauseTimer();
+    this.tabIndex = tabIndex;
+    this.routeKey = routeKey;
+    this.startedAt = startedAt;
+    attempts = 0;
+    didFailover = false;
+  }
+
+  void pauseTimer() {
+    timer?.cancel();
+    timer = null;
+  }
+
+  void reset() {
+    pauseTimer();
+    attempts = 0;
+    startedAt = null;
+    tabIndex = null;
+    routeKey = null;
+    didFailover = false;
+  }
+}
+
 class AppShellState {
   final String bootId = DateTime.now().microsecondsSinceEpoch.toString();
   bool bootstrapReady = false;
@@ -102,6 +147,11 @@ class AppShellState {
   bool isReaderExitTransitionActive = false;
   DateTime? backToExitPromptedAt;
   String? readerShortcutFocusRouteKey;
+  final SilentRetryState silentRetry = SilentRetryState();
+  DateTime? currentLoadStartedAt;
+  int? recoverableErrorTabIndex;
+  String? recoverableErrorRouteKey;
+  int resumeGeneration = 0;
 
   /// 目标章节 pathKey；下一次打开时定位末页，消费后清空。
   String pendingReaderOpenAtEndKey = '';
@@ -110,4 +160,18 @@ class AppShellState {
 
   /// 移动端 CookieManager 同步指纹。
   String? syncedHostCookieFingerprint;
+
+  void markRecoverableError(int tabIndex, String routeKey) {
+    recoverableErrorTabIndex = tabIndex;
+    recoverableErrorRouteKey = routeKey;
+  }
+
+  void clearRecoverableError() {
+    recoverableErrorTabIndex = null;
+    recoverableErrorRouteKey = null;
+  }
+
+  bool hasRecoverableErrorFor(int tabIndex, String routeKey) =>
+      recoverableErrorTabIndex == tabIndex &&
+      recoverableErrorRouteKey == routeKey;
 }

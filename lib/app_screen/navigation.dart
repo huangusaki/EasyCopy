@@ -109,6 +109,12 @@ extension _AppScreenNavigation on _AppScreenState {
   }
 
   void _abandonCurrentRequest(int tabIndex, {required String phase}) {
+    if (_shell.silentRetry.tabIndex == tabIndex) {
+      _shell.silentRetry.reset();
+    }
+    if (_shell.recoverableErrorTabIndex == tabIndex) {
+      _shell.clearRecoverableError();
+    }
     final PrimaryTabRouteEntry entry = _tabSessionStore.currentEntry(tabIndex);
     if (entry.activeRequestId == 0) {
       return;

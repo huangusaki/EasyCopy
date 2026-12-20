@@ -8,6 +8,8 @@ extension _AppScreenTabNavigation on _AppScreenState {
     if (_nav.selectedIndex == index) {
       return;
     }
+    _shell.silentRetry.reset();
+    _shell.clearRecoverableError();
     _nav.selectedIndex = index;
     if (persist) {
       unawaited(_preferencesController.setLastPrimaryTabIndex(index));
@@ -391,8 +393,10 @@ extension _AppScreenTabNavigation on _AppScreenState {
       'loading=$_isLoading',
     );
     _ui.bottomBarVisibleNotifier.value = true;
-    // 加载中重复点当前 Tab 不重启加载。
-    if (index == _nav.selectedIndex && _isLoading) {
+    // 请求进行中重复点当前 Tab 不重启加载；等待静默重试期间允许手动立即重置。
+    if (index == _nav.selectedIndex &&
+        _isLoading &&
+        !_shell.silentRetry.isTimerActive) {
       perfLog('[tab] ignored re-tap while loading index=$index');
       return;
     }
@@ -408,7 +412,10 @@ extension _AppScreenTabNavigation on _AppScreenState {
 
   Future<void> _onItemTappedInner(int index) async {
     final reset = index == _nav.selectedIndex;
-    if (reset && _routes.isPrimaryTabContent) {
+    if (reset &&
+        _routes.isPrimaryTabContent &&
+        _page != null &&
+        !_shell.silentRetry.isTimerActive) {
       await _scrollState.scrollCurrentStandardPageToTop(
         onUserInteraction: _noteViewportInteraction,
       );

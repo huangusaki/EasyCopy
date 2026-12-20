@@ -292,7 +292,8 @@ extension _AppScreenReaderNavigation on _AppScreenState {
         previousEntry.uri,
         preserveVisiblePage: _page != null,
         skipPersistVisiblePageState: true,
-        sourceTabIndex: _nav.selectedIndex,
+        // 返回栈归属已确定，搜索、推荐等页面不能按 URL 重新切到发现标签。
+        targetTabIndexOverride: _nav.selectedIndex,
         historyMode: NavigationIntent.preserve,
       );
       return;
@@ -325,7 +326,6 @@ extension _AppScreenReaderNavigation on _AppScreenState {
 
   Future<void> _runReaderExitTransition(Future<void> Function() action) async {
     if (_shell.isReaderExitTransitionActive) {
-      await action();
       return;
     }
 
@@ -366,7 +366,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
         existingCatalogEntry.uri,
         preserveVisiblePage: existingCatalogEntry.page != null,
         skipPersistVisiblePageState: true,
-        sourceTabIndex: _nav.selectedIndex,
+        targetTabIndexOverride: _nav.selectedIndex,
         historyMode: NavigationIntent.preserve,
       );
       return true;
@@ -376,7 +376,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     await _loadUri(
       catalogUri,
       skipPersistVisiblePageState: true,
-      sourceTabIndex: _nav.selectedIndex,
+      targetTabIndexOverride: _nav.selectedIndex,
       historyMode: NavigationIntent.preserve,
     );
     return true;

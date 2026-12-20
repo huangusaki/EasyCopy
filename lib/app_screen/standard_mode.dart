@@ -13,7 +13,7 @@ extension _AppScreenStandardMode on _AppScreenState {
       onSelectTab: (int index) => unawaited(_onItemTapped(index)),
       onStepTab: (int step) => _stepPrimaryTab(step, cycle: true),
       onRefresh: () {
-        if (!_isLoading) {
+        if (!_isLoading || _shell.silentRetry.isTimerActive) {
           unawaited(_retryCurrentPage());
         }
       },
@@ -27,6 +27,35 @@ extension _AppScreenStandardMode on _AppScreenState {
     return Scaffold(
       key: const ValueKey<String>('standard-scaffold'),
       backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+      appBar: _showIosBack
+          ? AppBar(
+              leading: BackButton(onPressed: _handleBackNavigation),
+              title: _shouldShowDiscoverSearchChrome
+                  ? _buildSearchField(context)
+                  : Text(
+                      ChineseConverter.instance.convert(
+                        _routes.isDetailRoute ? '漫画详情' : _routes.pageTitle,
+                      ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+              actions: <Widget>[
+                if (!_shouldShowDiscoverSearchChrome &&
+                    _routes.shouldShowHeaderCard)
+                  IconButton(
+                    tooltip: '刷新',
+                    onPressed: _retryCurrentPage,
+                    icon: _isLoading
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.refresh_rounded),
+                  ),
+              ],
+            )
+          : null,
       extendBody: true,
       bottomNavigationBar: MobileFloatingNavBar(
         selectedIndex: _nav.selectedIndex,
@@ -234,7 +263,7 @@ extension _AppScreenStandardMode on _AppScreenState {
   }
 
   List<Widget> _buildStandardTopContent(BuildContext context) {
-    if (usesDesktopWindowShell(context)) {
+    if (usesDesktopWindowShell(context) || _showIosBack) {
       return const <Widget>[];
     }
 
