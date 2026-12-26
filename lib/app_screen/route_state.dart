@@ -24,11 +24,6 @@ class AppRouteState {
     return AppConfig.isDetailCatalogUri(currentUri);
   }
 
-  bool get shouldShowSearchBar =>
-      page is! ProfilePageData &&
-      !route_utils.isProfileUri(currentUri) &&
-      !isDetailRoute;
-
   bool get isPrimaryTabContent {
     if (shouldShowBackButton) {
       return false;

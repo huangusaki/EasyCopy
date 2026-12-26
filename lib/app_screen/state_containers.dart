@@ -141,10 +141,10 @@ class AppShellState {
   bool bootstrapReady = false;
   Future<void>? bootstrapTask;
   final Set<ShellAction> busyActions = {};
-  DownloadPreferences? lastDownloadPrefs;
   NetworkPreferences? lastNetworkPrefs;
   bool isFailingOver = false;
-  bool isReaderExitTransitionActive = false;
+  Object? readerExitToken;
+  bool get isReaderExitTransitionActive => readerExitToken != null;
   DateTime? backToExitPromptedAt;
   String? readerShortcutFocusRouteKey;
   final SilentRetryState silentRetry = SilentRetryState();

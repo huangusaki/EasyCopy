@@ -102,26 +102,23 @@ class SiteApiClient {
       throw SiteApiException('请输入账号和密码。');
     }
 
-    Object? lastError;
-    for (final String path in const <String>[
-      '/api/kb/web/login',
-      '/api/v1/login',
-    ]) {
-      try {
-        return await _loginWithPath(
-          path,
-          username: normalizedUsername,
-          password: normalizedPassword,
-        );
-      } catch (error) {
-        lastError = error;
+    Future<http.Response> send(String path) => _postLogin(
+      path,
+      username: normalizedUsername,
+      password: normalizedPassword,
+    );
+    try {
+      var response = await send('/api/kb/web/login');
+      // 仅在 HTTP 明确表示原路径不可用时尝试备用接口。
+      if (const {404, 405, 410}.contains(response.statusCode)) {
+        response = await send('/api/v1/login');
       }
+      return _parseLogin(response);
+    } on SiteApiException {
+      rethrow;
+    } catch (_) {
+      throw SiteApiException('登录失败，请稍后重试。');
     }
-
-    if (lastError is SiteApiException) {
-      throw lastError;
-    }
-    throw SiteApiException('登录失败，请稍后重试。');
   }
 
   Future<ProfilePageData> loadProfile({Uri? uri}) async {
@@ -199,7 +196,6 @@ class SiteApiClient {
       historyPager: historyPayload.pager,
       collectionsTotal: collectionsPayload.total,
       historyTotal: historyPayload.total,
-      continueReading: history.isEmpty ? null : history.first,
     );
   }
 
@@ -675,14 +671,14 @@ class SiteApiClient {
     );
   }
 
-  Future<SiteLoginResult> _loginWithPath(
+  Future<http.Response> _postLogin(
     String path, {
     required String username,
     required String password,
-  }) async {
+  }) {
     final int salt = 100000 + Random().nextInt(900000);
     final Uri uri = AppConfig.resolvePath(path);
-    final http.Response response = await NetworkClient.post(
+    return NetworkClient.post(
       _client,
       uri,
       headers: <String, String>{
@@ -701,12 +697,13 @@ class SiteApiClient {
       },
       label: 'api.login',
     );
+  }
 
-    final Object? decoded = jsonDecode(utf8.decode(response.bodyBytes));
-    if (decoded is! Map) {
+  SiteLoginResult _parseLogin(http.Response response) {
+    final payload = _tryDecodeJsonMap(response);
+    if (payload == null) {
       throw SiteApiException('登录返回格式异常。');
     }
-    final payload = asStringKeyMap(decoded);
     _checkApiStatus(payload, response.statusCode, '登录失败');
 
     final Map<String, Object?> results = asStringKeyMap(payload['results']);

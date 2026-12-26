@@ -6,20 +6,13 @@ import 'package:reader/models/app_preferences.dart';
 import 'package:reader/models/page_models.dart';
 
 typedef ReaderBoundaryNavigationCallback =
-    Future<void> Function(
-      String href, {
-      String prevHref,
-      String nextHref,
-      String catalogHref,
-      bool openAtEnd,
-    });
+    Future<void> Function(ReaderPageData page, {required bool previous});
 
 class ReaderChapterBoundaryController {
   ReaderChapterBoundaryController({
     required this.triggerDistance,
     required this.readingDirection,
     required this.isZoomLocked,
-    required this.flushProgress,
     required this.onRequestChapterNavigation,
     required this.notify,
     required this.notifyPull,
@@ -28,7 +21,6 @@ class ReaderChapterBoundaryController {
   final double Function() triggerDistance;
   final ReaderReadingDirection Function() readingDirection;
   final bool Function() isZoomLocked;
-  final Future<void> Function() flushProgress;
   final ReaderBoundaryNavigationCallback onRequestChapterNavigation;
   final VoidCallback notify;
 
@@ -83,21 +75,7 @@ class ReaderChapterBoundaryController {
     _isLoading = true;
     notify();
     try {
-      await flushProgress();
-      if (previous) {
-        await onRequestChapterNavigation(
-          href,
-          nextHref: page.uri,
-          catalogHref: page.catalogHref,
-          openAtEnd: true,
-        );
-      } else {
-        await onRequestChapterNavigation(
-          href,
-          prevHref: page.uri,
-          catalogHref: page.catalogHref,
-        );
-      }
+      await onRequestChapterNavigation(page, previous: previous);
     } finally {
       reset();
     }

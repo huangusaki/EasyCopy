@@ -140,7 +140,6 @@ extension _AppScreenTabNavigation on _AppScreenState {
     }
     final DiscoverPageData nextPage = applyDiscoverFilterSelection(
       page,
-      currentUri: _currentUri,
       targetUri: targetUri,
     );
     if (identical(nextPage, page)) {
@@ -175,10 +174,8 @@ extension _AppScreenTabNavigation on _AppScreenState {
     });
   }
 
-  void _navigateToHref(String href, {int? sourceTabIndex}) {
-    unawaited(
-      _openHref(href, sourceTabIndex: sourceTabIndex ?? _nav.selectedIndex),
-    );
+  void _navigateToHref(String href) {
+    unawaited(_openHref(href));
   }
 
   Future<void> _openHref(
@@ -187,8 +184,6 @@ extension _AppScreenTabNavigation on _AppScreenState {
     String prevHref = '',
     String nextHref = '',
     String catalogHref = '',
-    int? sourceTabIndex,
-    NavigationIntent historyMode = NavigationIntent.push,
   }) async {
     if (href.trim().isEmpty) {
       return;
@@ -201,8 +196,7 @@ extension _AppScreenTabNavigation on _AppScreenState {
     await _loadUri(
       targetUri,
       bypassCache: bypassCache,
-      sourceTabIndex: sourceTabIndex ?? _nav.selectedIndex,
-      historyMode: historyMode,
+      sourceTabIndex: _nav.selectedIndex,
       cachedChapterContext: CachedChapterNavigationContext(
         prevHref: prevHref,
         nextHref: nextHref,

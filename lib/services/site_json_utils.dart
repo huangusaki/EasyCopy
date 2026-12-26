@@ -59,17 +59,3 @@ int pickInt(
   }
   return fallback;
 }
-
-bool pickBool(Map<String, Object?> source, String key) {
-  final Object? value = source[key];
-  if (value is bool) {
-    return value;
-  }
-  if (value is num) {
-    return value != 0;
-  }
-  if (value is String) {
-    return value == '1' || value.toLowerCase() == 'true';
-  }
-  return false;
-}

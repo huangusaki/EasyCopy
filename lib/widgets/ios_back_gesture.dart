@@ -21,18 +21,28 @@ class IosBackGesture extends StatefulWidget {
 class _RightEdgeDragRecognizer extends HorizontalDragGestureRecognizer {
   _RightEdgeDragRecognizer({super.supportedDevices});
 
+  late double _startY;
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    _startY = event.position.dy;
+    super.addAllowedPointer(event);
+  }
+
   @override
   bool hasSufficientGlobalDistanceToAccept(
     PointerDeviceKind pointerDeviceKind,
     double? deviceTouchSlop,
   ) {
     final double slop = computeHitSlop(pointerDeviceKind, gestureSettings);
-    // 左缘向左拖动直接让出竞技场，避免吞掉下层翻页或切换 Tab 手势。
-    if (globalDistanceMoved < -slop) {
+    final double dx = globalDistanceMoved;
+    final double dy = (lastPosition.global.dy - _startY).abs();
+    // 两轴同时越过阈值时，先判断方向，避免抢走列表的纵向滚动。
+    if (dx < -slop || (dy > slop && dy >= dx)) {
       resolve(GestureDisposition.rejected);
       return false;
     }
-    return globalDistanceMoved > slop;
+    return dx > slop;
   }
 
   void abortTracking() {

@@ -7,7 +7,6 @@ typedef MigrationProgressCallback =
 
 enum CacheLibraryRefreshReason {
   bootstrap,
-  preferencesChanged,
   queueChanged,
   migrationSwitched,
   migrationFailed,

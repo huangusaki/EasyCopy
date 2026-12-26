@@ -87,19 +87,17 @@ class PageRepository {
   Future<CachedPageHit?> readCached(PageQueryKey key) async {
     final int generation = _generationFor(key.authScope);
     final CachedPageHit? inMemory = _memoryCache.remove(key);
-    if (inMemory != null &&
-        _isSupportedCache(inMemory.envelope) &&
-        !inMemory.envelope.isHardExpired(DateTime.now())) {
-      return _memoryCache[key] = inMemory.copyWith(fromMemory: true);
+    if (inMemory != null && !inMemory.envelope.isHardExpired(DateTime.now())) {
+      return _memoryCache[key] = inMemory.fromMemory
+          ? inMemory
+          : inMemory.copyWith(fromMemory: true);
     }
 
     final CachedPageEnvelope? envelope = await _cacheStore.read(
       key.routeKey,
       authScope: key.authScope,
     );
-    if (envelope == null ||
-        generation != _generationFor(key.authScope) ||
-        !_isSupportedCache(envelope)) {
+    if (envelope == null || generation != _generationFor(key.authScope)) {
       return null;
     }
 
@@ -316,10 +314,5 @@ class PageRepository {
       return 'guest';
     }
     return requestedAuthScope;
-  }
-
-  bool _isSupportedCache(CachedPageEnvelope envelope) {
-    return envelope.pageType != SitePageType.reader ||
-        envelope.readerCacheVersion == PageCacheStore.readerCacheVersion;
   }
 }

@@ -136,8 +136,6 @@ class NetworkPreferences {
   String get sanitizedCustomProxyUrl =>
       stripProxyCredentials(customProxyUrl) ?? '';
 
-  bool get hasDnsCustomization => dohEnabled || hostIpOverrides.isNotEmpty;
-
   /// 是否包含通配符 Host 映射（如 `*.2026copy.com`）。
   bool get hasWildcardHostOverrides =>
       hostIpOverrides.keys.any((String key) => key.startsWith('*.'));

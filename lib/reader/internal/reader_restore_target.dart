@@ -12,6 +12,7 @@ class ReaderRestoreTarget {
       return null;
     }
     final int? rawIndex =
+        position?.anchor?.index ??
         visibleImageIndex ??
         (position?.isPaged == true ? position!.pageIndex : null);
     if (rawIndex == null) {

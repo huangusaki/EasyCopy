@@ -274,20 +274,6 @@ extension _AppScreenStandardMode on _AppScreenState {
       ];
     }
 
-    if (_routes.shouldShowHeaderCard) {
-      return <Widget>[
-        _hPaddedBox(
-          _buildHeaderCard(
-            context,
-            title: _routes.pageTitle,
-            showBackButton: _routes.shouldShowBackButton,
-            showSearchBar: _routes.shouldShowSearchBar,
-          ),
-        ),
-        _hPaddedBox(const SizedBox(height: 18)),
-      ];
-    }
-
     return const <Widget>[];
   }
 }

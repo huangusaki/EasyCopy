@@ -28,7 +28,6 @@ final String _pageExtractionScriptTemplate =
   }
 
   const state = {
-    loadId,
     attempts: 0,
     timerId: null,
   };
@@ -503,7 +502,6 @@ final String _pageExtractionScriptTemplate =
 
         return {
           title,
-          subtitle: '',
           href: sectionHref,
           items,
         };
@@ -720,8 +718,7 @@ final String _pageExtractionScriptTemplate =
     return false;
   };
   const postPayload = (payload) => {
-    const message = {loadId, ...payload};
-    bridge.postMessage(bridge.acceptsObjects ? message : JSON.stringify(message));
+    bridge.postMessage(JSON.stringify({loadId, ...payload}));
   };
   const buildPayload = (type) => {
     switch (type) {

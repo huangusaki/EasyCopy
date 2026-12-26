@@ -53,7 +53,7 @@ class SiteHtmlPageLoader {
   final SiteHtmlPageParser _parser;
   final String _userAgent;
 
-  Future<SitePage> loadPage(Uri uri, {required String authScope}) async {
+  Future<SitePage> loadPage(Uri uri) async {
     await Future.wait([
       _hostManager.ensureInitialized(),
       _session.ensureInitialized(),

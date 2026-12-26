@@ -7,8 +7,6 @@ class BlockedContentStore {
   BlockedContentStore({LocalLibraryStore? libraryStore})
     : _libraryStore = libraryStore ?? LocalLibraryStore.instance;
 
-  static final BlockedContentStore instance = BlockedContentStore();
-
   final LocalLibraryStore _libraryStore;
 
   Future<void> ensureInitialized() => _libraryStore.ensureInitialized();

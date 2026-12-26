@@ -6,12 +6,6 @@ extension _AppScreenBootstrapActions on _AppScreenState {
       _preferencesController.chineseConversionMode,
     );
 
-    final DownloadPreferences previousDownloadPreferences =
-        _shell.lastDownloadPrefs ?? _preferencesController.downloadPreferences;
-    final DownloadPreferences nextDownloadPreferences =
-        _preferencesController.downloadPreferences;
-    _shell.lastDownloadPrefs = nextDownloadPreferences;
-
     final NetworkPreferences previousNetworkPreferences =
         _shell.lastNetworkPrefs ?? _preferencesController.networkPreferences;
     final NetworkPreferences nextNetworkPreferences =
@@ -26,24 +20,7 @@ extension _AppScreenBootstrapActions on _AppScreenState {
       }
     }
 
-    if (!mounted) {
-      return;
-    }
-
     _setStateIfMounted();
-
-    final bool downloadPreferencesChanged = !previousDownloadPreferences
-        .hasSameStorageLocation(nextDownloadPreferences);
-    if (downloadPreferencesChanged) {
-      unawaited(_refreshDownloadStorageState());
-      if (_storageMigrationProgress.value == null) {
-        unawaited(
-          _refreshCachedComics(
-            reason: CacheLibraryRefreshReason.preferencesChanged,
-          ),
-        );
-      }
-    }
   }
 
   Future<void> _bootstrap({Uri? targetUri}) {

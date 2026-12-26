@@ -1,10 +1,7 @@
 part of '../reader_screen.dart';
 
 extension _ReaderChapterBoundary on ReaderScreenState {
-  Widget _buildReaderNextChapterFooter(
-    BuildContext context,
-    ReaderPageData page,
-  ) {
+  Widget _buildReaderNextChapterFooter() {
     return SizedBox(
       height: _controller.isPaged ? 72 : 80,
       child: Center(
@@ -21,7 +18,7 @@ extension _ReaderChapterBoundary on ReaderScreenState {
     );
   }
 
-  Widget _buildNextChapterCue(BuildContext context, ReaderPageData page) {
+  Widget _buildNextChapterCue() {
     return Positioned.fill(
       child: ListenableBuilder(
         listenable: _controller.gestureFrameListenable,

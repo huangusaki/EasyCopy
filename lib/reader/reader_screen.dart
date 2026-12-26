@@ -285,8 +285,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                 ),
               ),
             ),
-          if (page.nextHref.trim().isNotEmpty)
-            _buildNextChapterCue(context, page),
+          if (page.nextHref.trim().isNotEmpty) _buildNextChapterCue(),
         ],
       ),
     );
@@ -341,9 +340,7 @@ class ReaderScreenState extends State<ReaderScreen> {
             children: <Widget>[
               Expanded(
                 child: FilledButton.tonal(
-                  onPressed: page.prevHref.isEmpty
-                      ? null
-                      : () => unawaited(_navigateToHref(page.prevHref, page)),
+                  onPressed: page.prevHref.isEmpty ? null : goToPreviousChapter,
                   child: const Text('上一话'),
                 ),
               ),
@@ -371,9 +368,7 @@ class ReaderScreenState extends State<ReaderScreen> {
               const SizedBox(width: 12),
               Expanded(
                 child: FilledButton(
-                  onPressed: page.nextHref.isEmpty
-                      ? null
-                      : () => unawaited(_navigateToHref(page.nextHref, page)),
+                  onPressed: page.nextHref.isEmpty ? null : goToNextChapter,
                   child: const Text('下一话'),
                 ),
               ),
@@ -384,27 +379,12 @@ class ReaderScreenState extends State<ReaderScreen> {
     );
   }
 
-  Future<void> _navigateToHref(String href, ReaderPageData currentPage) {
-    final bool isPrev = currentPage.prevHref == href;
-    return widget.onRequestChapterNavigation(
-      href,
-      prevHref: isPrev ? '' : currentPage.uri,
-      nextHref: isPrev ? currentPage.uri : '',
-      catalogHref: currentPage.catalogHref,
-      openAtEnd: isPrev,
-    );
-  }
-
   void goToNextChapter() {
-    final ReaderPageData page = widget.page;
-    if (page.nextHref.trim().isEmpty) return;
-    unawaited(_navigateToHref(page.nextHref, page));
+    unawaited(_controller.triggerNextChapter(widget.page));
   }
 
   void goToPreviousChapter() {
-    final ReaderPageData page = widget.page;
-    if (page.prevHref.trim().isEmpty) return;
-    unawaited(_navigateToHref(page.prevHref, page));
+    unawaited(_controller.triggerPreviousChapter(widget.page));
   }
 
   void _seekReaderToImageIndex(
@@ -551,7 +531,7 @@ class ReaderScreenState extends State<ReaderScreen> {
           if (index >= page.imageUrls.length) {
             return showCommentTail
                 ? _buildReaderCommentTailPage(context, page)
-                : _buildReaderNextChapterFooter(context, page);
+                : _buildReaderNextChapterFooter();
           }
           return Padding(
             key: _controller.imageItemKeyFor(index),
@@ -864,8 +844,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                     ? constraints.maxHeight
                     : null,
               ),
-              if (showNextChapterFooter)
-                _buildReaderNextChapterFooter(context, page),
+              if (showNextChapterFooter) _buildReaderNextChapterFooter(),
             ],
           ),
         ),

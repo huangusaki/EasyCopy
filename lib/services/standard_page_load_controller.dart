@@ -41,8 +41,6 @@ class StandardPageLoadHandle<T> {
 
   bool get preserveCurrentPage => requestContext.preserveVisiblePage;
 
-  int get targetTabIndex => requestContext.targetTabIndex;
-
   bool accepts(Uri uri, {required StandardPageLoadEventSource source}) {
     final Uri rewrittenUri = AppConfig.rewriteToCurrentHost(uri);
     final String routeKey = AppConfig.routeKeyForUri(rewrittenUri);
@@ -70,16 +68,13 @@ class StandardPageLoadHandle<T> {
       case StandardPageLoadEventSource.payload:
         return startedRouteKeys.contains(routeKey);
       case StandardPageLoadEventSource.mainFrameError:
-        return acceptedRouteKeys.contains(routeKey);
+        return isAcceptedRoute;
     }
   }
 
   bool _canAcceptRedirectTo(Uri candidateUri) {
     final Uri anchorUri = lastStartedAcceptedUri ?? requestedUri;
-    if (_isSameContentRedirect(anchorUri, candidateUri)) {
-      return true;
-    }
-    return false;
+    return _isSameContentRedirect(anchorUri, candidateUri);
   }
 }
 

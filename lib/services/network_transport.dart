@@ -119,7 +119,6 @@ class NetworkTransportManager extends ChangeNotifier {
   NetworkTransportManager({
     NetworkPreferences initialPreferences = const NetworkPreferences(),
     SystemProxyResolver? systemProxyResolver,
-    AppDnsResolver? dnsResolver,
     TransportAttemptExecutor? attemptExecutor,
     http.Client? fallbackClient,
     Duration hostProtocolTtl = const Duration(minutes: 20),
@@ -141,12 +140,10 @@ class NetworkTransportManager extends ChangeNotifier {
        _responseHeaderTimeout = responseHeaderTimeout,
        _bodyIdleTimeout = bodyIdleTimeout,
        _now = now ?? DateTime.now {
-    _dnsResolver =
-        dnsResolver ??
-        AppDnsResolver(
-          preferencesProvider: () => _preferences,
-          dohFetcher: _fetchDohPacket,
-        );
+    _dnsResolver = AppDnsResolver(
+      initialPreferences: initialPreferences,
+      dohFetcher: _fetchDohPacket,
+    );
   }
 
   static final NetworkTransportManager instance = NetworkTransportManager();
@@ -184,8 +181,6 @@ class NetworkTransportManager extends ChangeNotifier {
   String? _ownedFallbackProxyUrl;
 
   NetworkPreferences get preferences => _preferences;
-
-  AppDnsResolver get dnsResolver => _dnsResolver;
 
   SystemProxyConfig get lastKnownSystemProxy => _systemProxyResolver.lastKnown;
 
@@ -276,15 +271,6 @@ class NetworkTransportManager extends ChangeNotifier {
     );
     notifyListeners();
     return config;
-  }
-
-  void clearProtocolCache() {
-    if (_hostProtocols.isEmpty && _failedProtocols.isEmpty) {
-      return;
-    }
-    _hostProtocols.clear();
-    _failedProtocols.clear();
-    notifyListeners();
   }
 
   /// 供 `HostManager` 等外部组件查询 IP 列表，保持与 Host 覆盖和 DoH 一致。
@@ -718,7 +704,7 @@ class NetworkTransportManager extends ChangeNotifier {
           if (!secondaryStarted &&
               !outerAborted &&
               !winner.isCompleted &&
-              _isFallbackEligibleError(error, request)) {
+              _isFallbackEligibleError(error)) {
             DebugTrace.log('net.protocol_fallback', <String, Object?>{
               'host': host,
               'from': primary.name,
@@ -927,10 +913,7 @@ class NetworkTransportManager extends ChangeNotifier {
     }
   }
 
-  bool _isFallbackEligibleError(
-    Object error,
-    PreparedTransportRequest request,
-  ) {
+  bool _isFallbackEligibleError(Object error) {
     if (error is http.RequestAbortedException) {
       return false;
     }
@@ -1125,9 +1108,7 @@ class NetworkTransportManager extends ChangeNotifier {
     DnsSettings? dnsSettings;
     if (proxyUrl == null) {
       if (prefs.dohEnabled || prefs.hasWildcardHostOverrides) {
-        dnsSettings = DnsSettings.dynamic(
-          resolver: (String host) => _dnsResolver.resolve(host),
-        );
+        dnsSettings = DnsSettings.dynamic(resolver: _dnsResolver.resolve);
       } else if (prefs.hostIpOverrides.isNotEmpty) {
         dnsSettings = DnsSettings.static(overrides: prefs.hostIpOverrides);
       }

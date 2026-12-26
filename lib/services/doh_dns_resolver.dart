@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
 import 'package:reader/models/network_preferences.dart';
 import 'package:reader/services/debug_trace.dart';
 
@@ -16,14 +15,9 @@ abstract final class DnsRecordType {
 
 @immutable
 class DnsAnswerRecord {
-  const DnsAnswerRecord({
-    required this.address,
-    required this.type,
-    required this.ttlSeconds,
-  });
+  const DnsAnswerRecord({required this.address, required this.ttlSeconds});
 
   final String address;
-  final int type;
   final int ttlSeconds;
 }
 
@@ -114,17 +108,13 @@ class DnsWireCodec {
           Uint8List.sublistView(packet, rdataStart, rdataEnd),
           type: InternetAddressType.IPv4,
         );
-        records.add(
-          DnsAnswerRecord(address: addr.address, type: type, ttlSeconds: ttl),
-        );
+        records.add(DnsAnswerRecord(address: addr.address, ttlSeconds: ttl));
       } else if (type == DnsRecordType.aaaa && rdLength == 16) {
         final InternetAddress addr = InternetAddress.fromRawAddress(
           Uint8List.sublistView(packet, rdataStart, rdataEnd),
           type: InternetAddressType.IPv6,
         );
-        records.add(
-          DnsAnswerRecord(address: addr.address, type: type, ttlSeconds: ttl),
-        );
+        records.add(DnsAnswerRecord(address: addr.address, ttlSeconds: ttl));
       }
     }
     return records;
@@ -169,11 +159,11 @@ class _DnsCacheEntry {
 /// 优先级：IP 字面量 -> 自定义 Host→IP 映射 -> DoH（开启时，带 TTL 缓存）-> 系统 DNS 兜底。
 class AppDnsResolver {
   AppDnsResolver({
-    NetworkPreferences Function()? preferencesProvider,
-    DohPacketFetcher? dohFetcher,
+    NetworkPreferences initialPreferences = const NetworkPreferences(),
+    required DohPacketFetcher dohFetcher,
     SystemDnsLookup? systemLookup,
     DateTime Function()? now,
-  }) : _preferencesProvider = preferencesProvider,
+  }) : _preferences = initialPreferences,
        _dohFetcher = dohFetcher,
        _systemLookup = systemLookup ?? _defaultSystemLookup,
        _now = now ?? DateTime.now;
@@ -191,19 +181,15 @@ class AppDnsResolver {
         'dns.google': <String>['8.8.8.8', '8.8.4.4'],
       };
 
-  final NetworkPreferences Function()? _preferencesProvider;
-  final DohPacketFetcher? _dohFetcher;
+  final DohPacketFetcher _dohFetcher;
   final SystemDnsLookup _systemLookup;
   final DateTime Function() _now;
 
-  NetworkPreferences _preferences = const NetworkPreferences();
+  NetworkPreferences _preferences;
   int _generation = 0;
   final Map<String, _DnsCacheEntry> _cache = <String, _DnsCacheEntry>{};
   final Map<String, Future<List<String>>> _inFlight =
       <String, Future<List<String>>>{};
-
-  NetworkPreferences get preferences =>
-      _preferencesProvider?.call() ?? _preferences;
 
   void updatePreferences(NetworkPreferences next) {
     if (_preferences == next) {
@@ -219,10 +205,7 @@ class AppDnsResolver {
     _inFlight.clear();
   }
 
-  Future<List<String>> resolve(
-    String host, {
-    DohPacketFetcher? dohFetcherOverride,
-  }) async {
+  Future<List<String>> resolve(String host) async {
     final String normalizedHost = host.trim().toLowerCase();
     if (normalizedHost.isEmpty) {
       return const <String>[];
@@ -231,7 +214,7 @@ class AppDnsResolver {
       return <String>[normalizedHost];
     }
 
-    final NetworkPreferences prefs = preferences;
+    final NetworkPreferences prefs = _preferences;
     final List<String> overrideIps = prefs.resolveOverrideIps(normalizedHost);
     if (overrideIps.isNotEmpty) {
       return overrideIps;
@@ -247,9 +230,7 @@ class AppDnsResolver {
     }
 
     final int generation = _generation;
-    final String cacheKey =
-        '$generation::$normalizedHost::${prefs.effectiveDohUrl}';
-    final Future<List<String>>? existing = _inFlight[cacheKey];
+    final Future<List<String>>? existing = _inFlight[normalizedHost];
     if (existing != null) {
       return existing;
     }
@@ -259,13 +240,12 @@ class AppDnsResolver {
           normalizedHost,
           generation: generation,
           dohUrl: prefs.effectiveDohUrl,
-          fetcher: dohFetcherOverride ?? _dohFetcher ?? _defaultDohFetch,
         ).whenComplete(() {
-          if (identical(_inFlight[cacheKey], pending)) {
-            _inFlight.remove(cacheKey);
+          if (identical(_inFlight[normalizedHost], pending)) {
+            _inFlight.remove(normalizedHost);
           }
         });
-    _inFlight[cacheKey] = pending;
+    _inFlight[normalizedHost] = pending;
     return pending;
   }
 
@@ -273,30 +253,18 @@ class AppDnsResolver {
     String host, {
     required int generation,
     required String dohUrl,
-    required DohPacketFetcher fetcher,
   }) async {
     try {
       final Uri dohUri = Uri.parse(dohUrl);
-      final List<DnsAnswerRecord> ipv4 = await _queryRecord(
-        dohUri,
-        host,
-        DnsRecordType.a,
-        fetcher,
-      );
-      List<DnsAnswerRecord> combined = ipv4;
-      if (ipv4.isEmpty) {
-        combined = await _queryRecord(
-          dohUri,
-          host,
-          DnsRecordType.aaaa,
-          fetcher,
-        );
+      var records = await _queryRecord(dohUri, host, DnsRecordType.a);
+      if (records.isEmpty) {
+        records = await _queryRecord(dohUri, host, DnsRecordType.aaaa);
       }
-      if (combined.isNotEmpty) {
+      if (records.isNotEmpty) {
         final List<String> addresses = <String>[];
         final Set<String> seen = <String>{};
         int minTtl = _maxCacheTtl.inSeconds;
-        for (final DnsAnswerRecord record in combined) {
+        for (final DnsAnswerRecord record in records) {
           if (seen.add(record.address)) {
             addresses.add(record.address);
           }
@@ -331,45 +299,16 @@ class AppDnsResolver {
     Uri dohUri,
     String host,
     int recordType,
-    DohPacketFetcher fetcher,
   ) async {
     final Uint8List query = DnsWireCodec.encodeQuery(
       host,
       recordType: recordType,
     );
-    final Uint8List responseBytes = await fetcher(
+    final Uint8List responseBytes = await _dohFetcher(
       dohUri,
       query,
     ).timeout(_dohTimeout);
     return DnsWireCodec.decodeResponse(responseBytes);
-  }
-
-  static Future<Uint8List> _defaultDohFetch(
-    Uri dohUri,
-    Uint8List queryPacket,
-  ) async {
-    final http.Client client = http.Client();
-    try {
-      final http.Response response = await client
-          .post(
-            dohUri,
-            headers: const <String, String>{
-              'Content-Type': 'application/dns-message',
-              'Accept': 'application/dns-message',
-            },
-            body: queryPacket,
-          )
-          .timeout(_dohTimeout);
-      if (response.statusCode < 200 || response.statusCode >= 300) {
-        throw HttpException(
-          'DoH query failed: HTTP ${response.statusCode}',
-          uri: dohUri,
-        );
-      }
-      return response.bodyBytes;
-    } finally {
-      client.close();
-    }
   }
 
   static Future<List<String>> _defaultSystemLookup(String host) async {

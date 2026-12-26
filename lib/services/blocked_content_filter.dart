@@ -57,7 +57,6 @@ class BlockedContentFilter {
             .map((ComicSectionData section) {
               return ComicSectionData(
                 title: section.title,
-                subtitle: section.subtitle,
                 href: section.href,
                 items: _filterCards(section.items),
               );

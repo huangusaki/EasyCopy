@@ -1,69 +1,6 @@
 part of '../app_screen.dart';
 
 extension _AppScreenPageSections on _AppScreenState {
-  Widget _buildHeaderCard(
-    BuildContext context, {
-    required String title,
-    required bool showBackButton,
-    required bool showSearchBar,
-  }) {
-    final ColorScheme colorScheme = Theme.of(context).colorScheme;
-
-    return AppSurfaceCard(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Row(
-            children: <Widget>[
-              if (showBackButton)
-                Padding(
-                  padding: const EdgeInsets.only(right: 10),
-                  child: IconButton.filledTonal(
-                    onPressed: _handleBackNavigation,
-                    style: IconButton.styleFrom(
-                      backgroundColor: colorScheme.surfaceContainerLow,
-                      foregroundColor: colorScheme.onSurface,
-                    ),
-                    icon: const Icon(Icons.arrow_back_rounded),
-                  ),
-                ),
-              Expanded(
-                child: Text(
-                  ChineseConverter.instance.convert(title),
-                  style: TextStyle(
-                    fontSize: 22,
-                    height: 1.1,
-                    fontWeight: FontWeight.w700,
-                    color: colorScheme.onSurface,
-                  ),
-                ),
-              ),
-              IconButton.filledTonal(
-                onPressed: _retryCurrentPage,
-                style: IconButton.styleFrom(
-                  backgroundColor: colorScheme.surfaceContainerLow,
-                  foregroundColor: colorScheme.primary,
-                ),
-                icon: _isLoading
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.refresh_rounded),
-              ),
-            ],
-          ),
-          if (showSearchBar) ...<Widget>[
-            const SizedBox(height: 14),
-            _buildSearchField(context),
-          ],
-        ],
-      ),
-    );
-  }
-
   List<Widget> _buildLoadingSections(BuildContext context) {
     return <Widget>[
       SliverFillRemaining(
@@ -216,7 +153,6 @@ extension _AppScreenPageSections on _AppScreenState {
     );
     await _loadUri(
       targetUri,
-      sourceTabIndex: _nav.selectedIndex,
       targetTabIndexOverride: _nav.selectedIndex,
       historyMode: NavigationIntent.push,
     );

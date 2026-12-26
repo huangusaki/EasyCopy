@@ -443,8 +443,16 @@ extension _AppScreenPageLoadActions on _AppScreenState {
         }
         return;
       }
+      final requestUri = AppConfig.rewriteToCurrentHost(targetUri);
+      failedHost = requestUri.host;
+      final pending = _pageRepository.loadFresh(
+        requestUri,
+        authScope: key.authScope,
+        requestContext: request,
+      );
       if (profile == ProfileSubview.root && _page == null) {
-        // 先展示本地“我的”页，保证远程接口异常或慢网时仍可随时进入网络设置。
+        // 远端可能先失败，先接收异常，展示本地页后再由 prepare 统一处理。
+        pending.ignore();
         final ProfilePageData localPlaceholder = await _services
             .localProfilePageLoader
             .loadLocalProfile(targetUri, authScope: key.authScope);
@@ -456,15 +464,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
           phase: 'profile-local-placeholder',
         );
       }
-      final requestUri = AppConfig.rewriteToCurrentHost(targetUri);
-      failedHost = requestUri.host;
-      final page = await preparation.prepare(
-        _pageRepository.loadFresh(
-          requestUri,
-          authScope: key.authScope,
-          requestContext: request,
-        ),
-      );
+      final page = await preparation.prepare(pending);
       if (page == null) return;
       _applyLoadedPage(
         page,

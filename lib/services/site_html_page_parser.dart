@@ -162,7 +162,6 @@ class SiteHtmlPageParser {
 
               return ComicSectionData(
                 title: title,
-                subtitle: '',
                 href: sectionHref,
                 items: items,
               );

@@ -27,8 +27,6 @@ class DesktopWebViewEnvironment {
   bool _initialized = false;
   String? _initializedProxyFingerprint;
 
-  bool get isInitialized => _initialized;
-
   /// WebView2 进程环境仅能初始化一次；若用户在初始化后修改了自定义代理配置，
   /// 返回 true 以提示用户重启应用，避免登录流量静默沿用旧代理。
   bool get hasProxyMismatch {

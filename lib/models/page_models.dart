@@ -228,28 +228,24 @@ class ComicSectionData {
   const ComicSectionData({
     required this.title,
     required this.items,
-    this.subtitle = '',
     this.href = '',
   });
 
   factory ComicSectionData.fromJson(Map<String, Object?> json) {
     return ComicSectionData(
       title: _stringValue(json['title']),
-      subtitle: _stringValue(json['subtitle']),
       href: _stringValue(json['href']),
       items: _readList<ComicCardData>(json, 'items', ComicCardData.fromJson),
     );
   }
 
   final String title;
-  final String subtitle;
   final String href;
   final List<ComicCardData> items;
 
   Map<String, Object?> toJson() {
     return <String, Object?>{
       'title': title,
-      'subtitle': subtitle,
       'href': href,
       'items': items.map((ComicCardData item) => item.toJson()).toList(),
     };

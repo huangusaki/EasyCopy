@@ -4,6 +4,8 @@ extension ComicCacheDetailsOps on ComicDownloadService {
   Future<bool> upsertCachedComicDetailSnapshot(
     DetailPageData page,
   ) => _indexOperations.run(() async {
+    final target = Uri.tryParse(page.uri);
+    if (target == null || !AppConfig.isDetailCatalogUri(target)) return false;
     final CachedComicDetailSnapshot snapshot = page.toCachedDetailSnapshot();
     if (snapshot.isEmpty) {
       return false;
@@ -14,18 +16,9 @@ extension ComicCacheDetailsOps on ComicDownloadService {
     final String storageKey = _storageService.storageKeyForState(storageState);
     final List<CachedComicLibraryEntry> library =
         await _loadCachedLibraryForState(storageState);
-    if (library.isEmpty) {
-      return false;
-    }
-
-    final String targetComicKey = _comicKeyForUri(page.uri);
-    final int comicIndex = library.indexWhere((CachedComicLibraryEntry entry) {
-      if (targetComicKey.isNotEmpty &&
-          _comicKeyForUri(entry.comicHref) == targetComicKey) {
-        return true;
-      }
-      return entry.comicTitle == page.title;
-    });
+    final int comicIndex = library.indexWhere(
+      (entry) => UriKeys.matchesCatalog(target, _cachedCatalogHref(entry)),
+    );
     if (comicIndex == -1) {
       return false;
     }
@@ -35,14 +28,14 @@ extension ComicCacheDetailsOps on ComicDownloadService {
         jsonEncode(current.detailSnapshot!.toJson()) ==
             jsonEncode(snapshot.toJson()) &&
         (page.title.isEmpty || current.comicTitle == page.title) &&
-        (page.uri.isEmpty || current.comicHref == page.uri) &&
+        current.comicHref == page.uri &&
         (page.coverUrl.isEmpty || current.coverUrl == page.coverUrl)) {
       return false;
     }
     final next = library.toList();
     next[comicIndex] = current.copyWith(
       comicTitle: page.title.isEmpty ? current.comicTitle : page.title,
-      comicHref: page.uri.isEmpty ? current.comicHref : page.uri,
+      comicHref: page.uri,
       coverUrl: page.coverUrl.isEmpty ? current.coverUrl : page.coverUrl,
       detailSnapshot: snapshot,
     );
@@ -418,25 +411,43 @@ extension ComicCacheDetailsOps on ComicDownloadService {
     }
   }
 
-  Future<void> cleanupIncompleteChapter({
-    required String comicTitle,
-    required String chapterLabel,
-    required String chapterHref,
-  }) async {
+  Future<void> cleanupIncompleteTasks(Iterable<DownloadQueueTask> tasks) async {
+    if (tasks.isEmpty) return;
     final DownloadStorageState storageState = await resolveStorageState(
       verifyWritable: false,
     );
-    final String storageKey = _storageService.storageKeyForState(storageState);
     final _ResolvedStorageRoot root = await _resolveStorageRootFromState(
       storageState,
     );
-    final String chapterDirectoryPath = _joinRelativePath(<String>[
-      _sanitizePathSegment(comicTitle),
-      _sanitizePathSegment(chapterLabel),
-    ]);
-    if (!await root.exists(chapterDirectoryPath)) {
-      return;
+    final seen = <(String, String)>{};
+    final removed = <String>{};
+    try {
+      for (final task in tasks) {
+        final directory = chapterDirectoryPath(
+          task.comicTitle,
+          task.chapterLabel,
+        );
+        final key = _pathKeyForUri(task.chapterHref);
+        if (key.isEmpty || !seen.add((directory, key))) continue;
+        await _cleanupIncompleteChapter(root, directory, key, removed);
+      }
+    } finally {
+      if (removed.isNotEmpty) {
+        await _removeChaptersFromIndex(
+          storageKey: _storageService.storageKeyForState(storageState),
+          chapterDirectoryPaths: removed,
+        );
+      }
     }
+  }
+
+  Future<void> _cleanupIncompleteChapter(
+    _ResolvedStorageRoot root,
+    String chapterDirectoryPath,
+    String targetKey,
+    Set<String> removed,
+  ) async {
+    if (!await root.exists(chapterDirectoryPath)) return;
     final String manifestRelativePath = _joinRelativePath(<String>[
       chapterDirectoryPath,
       'manifest.json',
@@ -448,16 +459,14 @@ extension ComicCacheDetailsOps on ComicDownloadService {
             chapterDirectoryPath,
             _downloadIdentityFileName,
           ]);
-    if (!await root.exists(identityPath)) return;
+    if (!hasManifest && !await root.exists(identityPath)) return;
     Object? identity;
     try {
       identity = jsonDecode(await root.readString(identityPath));
     } on FormatException {
       return;
     }
-    final String targetKey = _pathKeyForUri(chapterHref);
     if (identity is! Map ||
-        targetKey.isEmpty ||
         (_pathKeyForUri(_stringValue(identity['chapterHref'])) != targetKey &&
             _pathKeyForUri(_stringValue(identity['sourceUri'])) != targetKey)) {
       return;
@@ -483,34 +492,14 @@ extension ComicCacheDetailsOps on ComicDownloadService {
       if (index <= 0 || index > imageCount) continue;
       await root.deletePath(entry.relativePath);
     }
-    if (!hasManifest) {
-      await root.deletePath(identityPath);
+    if (!hasManifest && await root.deletePath(identityPath)) {
+      removed.add(chapterDirectoryPath);
       if ((await root.listEntries(
         chapterDirectoryPath,
         recursive: false,
       )).isEmpty) {
         await root.deletePath(chapterDirectoryPath);
       }
-      await _removeChaptersFromIndex(
-        storageKey: storageKey,
-        chapterDirectoryPaths: <String>{chapterDirectoryPath},
-      );
-    }
-  }
-
-  Future<void> cleanupIncompleteTasks(Iterable<DownloadQueueTask> tasks) async {
-    final Set<String> cleanedKeys = <String>{};
-    for (final DownloadQueueTask task in tasks) {
-      final String key =
-          '${task.comicTitle}::${task.chapterLabel}::${_pathKeyForUri(task.chapterHref)}';
-      if (!cleanedKeys.add(key)) {
-        continue;
-      }
-      await cleanupIncompleteChapter(
-        comicTitle: task.comicTitle,
-        chapterLabel: task.chapterLabel,
-        chapterHref: task.chapterHref,
-      );
     }
   }
 }

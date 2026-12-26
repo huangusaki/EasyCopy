@@ -199,7 +199,6 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
     _preferencesController =
         widget.preferencesController ?? AppPreferencesController.instance;
     _readerServices = _services.createReaderServices(_preferencesController);
-    _shell.lastDownloadPrefs = _preferencesController.downloadPreferences;
     _shell.lastNetworkPrefs = _preferencesController.networkPreferences;
     NetworkTransportManager.instance.applyPreferences(
       _preferencesController.networkPreferences,
@@ -211,20 +210,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
       selectedIndex: () => _nav.selectedIndex,
       updateUi: _setStateIfMounted,
       showNotice: _showNotice,
-      loadUri:
-          (
-            Uri uri, {
-            int? sourceTabIndex,
-            int? targetTabIndexOverride,
-            required NavigationIntent historyMode,
-          }) {
-            return _loadUri(
-              uri,
-              sourceTabIndex: sourceTabIndex,
-              targetTabIndexOverride: targetTabIndexOverride,
-              historyMode: historyMode,
-            );
-          },
+      loadUri: _loadUri,
     );
     _scrollState = AppScrollState(
       standardScrollController: _ui.standardScrollController,
@@ -348,7 +334,17 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
 
   void _mutateSessionState(VoidCallback mutation, {bool syncSearch = true}) {
     if (!mounted) return;
-    setState(mutation);
+    final previousTab = _nav.selectedIndex;
+    final previousRequest = _currentEntry.activeRequestId;
+    setState(() {
+      mutation();
+      // 离开当前阅读页即解除退出锁，后续目录请求可能仍在等待网络。
+      if (!_isReaderMode ||
+          previousTab != _nav.selectedIndex ||
+          previousRequest != _currentEntry.activeRequestId) {
+        _shell.readerExitToken = null;
+      }
+    });
     if (syncSearch) {
       _searchActions.syncFromCurrentUri();
     }
@@ -442,6 +438,46 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   void _readerPreviousChapter() =>
       _ui.readerScreenKey.currentState?.goToPreviousChapter();
 
+  Future<void> _changeReaderChapter(
+    ReaderPageData page, {
+    required bool previous,
+  }) async {
+    final tabIndex = _nav.selectedIndex;
+    final requestId = _currentEntry.activeRequestId;
+    bool stillReading() =>
+        mounted &&
+        !_shell.isReaderExitTransitionActive &&
+        _nav.selectedIndex == tabIndex &&
+        _currentEntry.activeRequestId == requestId &&
+        _page?.uri == page.uri;
+
+    if (!stillReading()) return;
+    await _ui.readerScreenKey.currentState?.controller
+        .flushProgressPersistence();
+    if (!stillReading()) return;
+
+    final target = AppConfig.resolveNavigationUri(
+      (previous ? page.prevHref : page.nextHref).trim(),
+      currentUri: _currentUri,
+    );
+    _shell.pendingReaderOpenAtEndKey = previous
+        ? _chapterKeys.pathKey(target.toString())
+        : '';
+    _ui.bottomBarVisibleNotifier.value = true;
+    // 换章复用当前阅读页，不增加返回层级。
+    await _loadUri(
+      target,
+      skipPersistVisiblePageState: true,
+      targetTabIndexOverride: tabIndex,
+      historyMode: NavigationIntent.preserve,
+      cachedChapterContext: CachedChapterNavigationContext(
+        prevHref: previous ? '' : page.uri,
+        nextHref: previous ? page.uri : '',
+        catalogHref: page.catalogHref,
+      ),
+    );
+  }
+
   void _toggleReaderFullscreen() {
     unawaited(
       _preferencesController.updateReaderPreferences(
@@ -534,32 +570,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
                                     _shell.pendingReaderOpenAtEndKey,
                             onOpenAtEndConsumed: () =>
                                 _shell.pendingReaderOpenAtEndKey = '',
-                            onRequestChapterNavigation:
-                                (
-                                  String href, {
-                                  String prevHref = '',
-                                  String nextHref = '',
-                                  String catalogHref = '',
-                                  bool openAtEnd = false,
-                                }) async {
-                                  _shell.pendingReaderOpenAtEndKey = openAtEnd
-                                      ? _chapterKeys.pathKey(
-                                          AppConfig.resolveNavigationUri(
-                                            href,
-                                            currentUri: _currentUri,
-                                          ).toString(),
-                                        )
-                                      : '';
-                                  await _openHref(
-                                    href,
-                                    prevHref: prevHref,
-                                    nextHref: nextHref,
-                                    catalogHref: catalogHref,
-                                    sourceTabIndex: _nav.selectedIndex,
-                                    // 换章复用当前阅读页，不增加返回层级。
-                                    historyMode: NavigationIntent.preserve,
-                                  );
-                                },
+                            onRequestChapterNavigation: _changeReaderChapter,
                             onRequestAuth: _openAuthFlow,
                             onLogoutForExpiredSession: () =>
                                 _logout(showFeedback: false),

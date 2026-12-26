@@ -266,23 +266,14 @@ extension _AppScreenReaderNavigation on _AppScreenState {
       return;
     }
     if (_isReaderMode) {
-      await _runReaderExitTransition(_handleReaderBack);
+      await _exitReader();
       return;
     }
-    await _handleReaderBack();
+    _scrollState.persistVisiblePageState();
+    await _popPreviousRoute();
   }
 
-  Future<void> _handleReaderBack() async {
-    final SitePage? page = _page;
-    if (page is ReaderPageData) {
-      await _ui.readerScreenKey.currentState?.controller
-          .flushProgressPersistence();
-    } else {
-      _scrollState.persistVisiblePageState();
-    }
-    if (page is ReaderPageData && await _handleReaderBackNavigation(page)) {
-      return;
-    }
+  Future<void> _popPreviousRoute() async {
     _scrollState.pauseTrackingForRoute();
     final PrimaryTabRouteEntry? previousEntry = _tabSessionStore.pop(
       _nav.selectedIndex,
@@ -324,39 +315,37 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     return true;
   }
 
-  Future<void> _runReaderExitTransition(Future<void> Function() action) async {
+  Future<void> _exitReader() async {
     if (_shell.isReaderExitTransitionActive) {
       return;
     }
 
-    _setStateIfMounted(() {
-      _shell.isReaderExitTransitionActive = true;
-    });
-
+    final token = Object();
+    _setStateIfMounted(() => _shell.readerExitToken = token);
     final Future<void> fadeFuture = Future<void>.delayed(
       _readerExitFadeDuration,
     );
     try {
-      await action();
+      await _ui.readerScreenKey.currentState?.controller
+          .flushProgressPersistence();
+      if (!mounted || _shell.readerExitToken != token) return;
+      final page = _page;
+      if (page is ReaderPageData && page.catalogHref.trim().isNotEmpty) {
+        await _returnToCatalog(page);
+      } else {
+        await _popPreviousRoute();
+      }
       await fadeFuture;
     } finally {
-      if (_isReaderMode) {
-        _setStateIfMounted(() {
-          _shell.isReaderExitTransitionActive = false;
-        });
-      } else {
-        _shell.isReaderExitTransitionActive = false;
+      if (_shell.readerExitToken == token) {
+        _setStateIfMounted(() => _shell.readerExitToken = null);
       }
     }
   }
 
-  Future<bool> _handleReaderBackNavigation(ReaderPageData page) async {
-    final String catalogHref = page.catalogHref.trim();
-    if (catalogHref.isEmpty) {
-      return false;
-    }
+  Future<void> _returnToCatalog(ReaderPageData page) async {
     final Uri catalogUri = AppConfig.resolveNavigationUri(
-      catalogHref,
+      page.catalogHref.trim(),
       currentUri: Uri.parse(page.uri),
     );
     final PrimaryTabRouteEntry? existingCatalogEntry = _tabSessionStore
@@ -369,7 +358,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
         targetTabIndexOverride: _nav.selectedIndex,
         historyMode: NavigationIntent.preserve,
       );
-      return true;
+      return;
     }
     // 直接进入阅读时，用目录替换阅读页，保留下面的来源页。
     _scrollState.pauseTrackingForRoute();
@@ -379,7 +368,6 @@ extension _AppScreenReaderNavigation on _AppScreenState {
       targetTabIndexOverride: _nav.selectedIndex,
       historyMode: NavigationIntent.preserve,
     );
-    return true;
   }
 
   String _resolveHistoryCoverForCatalog(String catalogHref) {

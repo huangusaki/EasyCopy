@@ -144,8 +144,9 @@ class AppPreferencesController extends ChangeNotifier {
     Future<void>? persistence;
     await _updates.run(() async {
       await ensureInitialized();
-      final AppPreferences next = transform(_preferences);
-      if (identical(next, _preferences) && !requirePersistence) {
+      final AppPreferences current = _preferences;
+      final AppPreferences next = transform(current);
+      if (identical(next, current) && !requirePersistence) {
         return;
       }
       if (requirePersistence) {
@@ -165,7 +166,12 @@ class AppPreferencesController extends ChangeNotifier {
       if (persist && !requirePersistence) {
         persistence = _writes.run(() async {
           try {
-            await _store.write(next);
+            await _store.write(
+              next,
+              proxyChanged:
+                  next.networkPreferences.customProxyUrl !=
+                  current.networkPreferences.customProxyUrl,
+            );
           } catch (_) {
             // Ordinary UI preferences remain available if storage is unavailable.
           }

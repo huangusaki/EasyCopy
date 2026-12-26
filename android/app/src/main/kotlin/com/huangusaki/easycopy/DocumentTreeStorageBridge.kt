@@ -109,7 +109,6 @@ class DocumentTreeStorageBridge(
                 "copyDirectoryToTree" -> handleCopyDirectoryToTree(call, result)
                 "readText" -> handleReadText(call, result)
                 "readBytes" -> handleReadBytes(call, result)
-                "readBytesFromUri" -> handleReadBytesFromUri(call, result)
                 "stageFile" -> handleStageFile(call, result)
                 "listEntries" -> handleListEntries(call, result)
                 "exists" -> handleExists(call, result)
@@ -395,21 +394,6 @@ class DocumentTreeStorageBridge(
         }
     }
 
-    private fun handleReadBytesFromUri(call: MethodCall, result: MethodChannel.Result) {
-        val documentUri = call.requireString("documentUri")
-        runAsyncLogged(
-            method = "readBytesFromUri",
-            result = result,
-            relativePath = "",
-            recursive = false,
-            extra = "documentUri=${summarizeForLog(documentUri)}",
-        ) {
-            activity.contentResolver.openInputStream(Uri.parse(documentUri))?.use { input ->
-                input.readBytes()
-            } ?: throw FileNotFoundException("Document not found: $documentUri")
-        }
-    }
-
     private fun handleListEntries(call: MethodCall, result: MethodChannel.Result) {
         val treeUri = call.requireString("treeUri")
         val relativePath = call.argument<String>("relativePath")?.trim().orEmpty()
@@ -560,15 +544,6 @@ class DocumentTreeStorageBridge(
 
     private fun quoteLogValue(value: String): String {
         return "\"${value.replace("\"", "\\\"").replace("\n", " ").replace("\r", " ")}\""
-    }
-
-    private fun summarizeForLog(value: String, maxLength: Int = 80): String {
-        val trimmed = value.trim().replace("\n", " ").replace("\r", " ")
-        return if (trimmed.length <= maxLength) {
-            trimmed
-        } else {
-            "${trimmed.take(maxLength - 3)}..."
-        }
     }
 
     private fun writeBytes(treeUri: String, relativePath: String, bytes: ByteArray) {

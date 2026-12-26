@@ -172,6 +172,9 @@ class PageCacheStore {
   static const int maxEntries = 120;
   static const int maxBytes = 10 * 1024 * 1024;
   static const int readerCacheVersion = 1;
+  static bool _supports(SitePageType type, int? readerVersion) =>
+      type != SitePageType.reader || readerVersion == readerCacheVersion;
+
   final CacheDirectoryProvider _directory;
   final CacheNowProvider _now;
   final sql.DatabaseFactory? _factory;
@@ -228,6 +231,7 @@ class PageCacheStore {
     sql.DatabaseExecutor db,
     CachedPageEnvelope e,
   ) async {
+    if (!_supports(e.pageType, e.readerCacheVersion)) return;
     final body = utf8.encode(jsonEncode(e.payload));
     final size = body.length;
     if (size > maxBytes) {
@@ -291,6 +295,9 @@ class PageCacheStore {
       );
       if (rows.isEmpty) return null;
       final row = rows.single;
+      final type = SitePageType.values.byName(row['page_type'] as String);
+      final readerVersion = row['reader_version'] as int?;
+      if (!_supports(type, readerVersion)) return null;
       await db.update(
         'pages',
         {'accessed': now.microsecondsSinceEpoch},
@@ -301,8 +308,8 @@ class PageCacheStore {
       return CachedPageEnvelope(
         routeKey: routeKey,
         authScope: authScope,
-        pageType: SitePageType.values.byName(row['page_type'] as String),
-        readerCacheVersion: row['reader_version'] as int?,
+        pageType: type,
+        readerCacheVersion: readerVersion,
         payload:
             jsonDecode(utf8.decode(row['body'] as List<int>))
                 as Map<String, Object?>,

@@ -185,22 +185,6 @@ class SiteSession {
     return entries.join(';');
   }
 
-  static String cookieScript(Map<String, String> cookies) {
-    final String statements = cookies.entries
-        .where(
-          (MapEntry<String, String> cookie) =>
-              cookie.key.trim().isNotEmpty && cookie.value.trim().isNotEmpty,
-        )
-        .map((MapEntry<String, String> cookie) {
-          // WebView2 进程重启会丢会话 Cookie。
-          final String value =
-              '${cookie.key}=${cookie.value}; path=/; max-age=2592000';
-          return 'document.cookie = ${jsonEncode(value)};';
-        })
-        .join('\n');
-    return '(() => {$statements})();';
-  }
-
   static Map<String, String> parseCookieHeader(String cookieHeader) {
     final Map<String, String> cookies = <String, String>{};
     for (final String segment in cookieHeader.split(';')) {

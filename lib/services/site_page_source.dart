@@ -74,8 +74,7 @@ class PlatformHtmlPageSource implements SitePageSource {
     required String authScope,
     NavigationRequestContext? requestContext,
   }) {
-    final Uri targetUri = AppConfig.rewriteToCurrentHost(uri);
-    return _htmlLoader.loadPage(targetUri, authScope: authScope);
+    return _htmlLoader.loadPage(uri);
   }
 }
 

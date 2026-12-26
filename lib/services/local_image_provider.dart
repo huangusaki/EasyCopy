@@ -17,12 +17,6 @@ ImageProvider<Object>? localImageProvider(String url) {
   }
   final uri = Uri.tryParse(url);
   if (uri?.scheme == 'file') return FileImage(File.fromUri(uri!));
-  if (uri?.scheme == 'content') {
-    return _LocalBytesImageProvider(
-      url,
-      () => AndroidDocumentTreeBridge.instance.readBytesFromUri(url),
-    );
-  }
   if (uri?.scheme == treeImageScheme) {
     final ref = TreeImageRef.fromUri(uri!);
     final key = buildTreeImageUri(

@@ -56,16 +56,7 @@ class DownloadQueueTask {
       errorMessage: (json['errorMessage'] as String?) ?? '',
       autoRetryCount: (json['autoRetryCount'] as num?)?.toInt() ?? 0,
       nextRetryAt: DateTime.tryParse((json['nextRetryAt'] as String?) ?? ''),
-      detailSnapshot:
-          sharedDetail ??
-          (json['detailSnapshot'] is Map<Object?, Object?>
-              ? CachedComicDetailSnapshot.fromJson(
-                  (json['detailSnapshot'] as Map<Object?, Object?>).map(
-                    (Object? key, Object? value) =>
-                        MapEntry(key.toString(), value),
-                  ),
-                )
-              : null),
+      detailSnapshot: sharedDetail,
     );
   }
 
@@ -85,6 +76,9 @@ class DownloadQueueTask {
   final int autoRetryCount;
   final DateTime? nextRetryAt;
   final CachedComicDetailSnapshot? detailSnapshot;
+
+  bool get requiresManualRetry =>
+      status == DownloadQueueTaskStatus.failed && nextRetryAt == null;
 
   double get fraction {
     return totalImages <= 0
@@ -131,7 +125,7 @@ class DownloadQueueTask {
     );
   }
 
-  Map<String, Object?> toJson({int? detailIndex}) {
+  Map<String, Object?> toJson({required int? detailIndex}) {
     return <String, Object?>{
       'id': id,
       'comicKey': comicKey,
@@ -148,10 +142,7 @@ class DownloadQueueTask {
       'errorMessage': errorMessage,
       'autoRetryCount': autoRetryCount,
       'nextRetryAt': nextRetryAt?.toIso8601String(),
-      if (detailIndex != null)
-        'detailIndex': detailIndex
-      else if (detailSnapshot != null)
-        'detailSnapshot': detailSnapshot!.toJson(),
+      if (detailIndex != null) 'detailIndex': detailIndex,
     };
   }
 }
@@ -205,6 +196,7 @@ class DownloadQueueSnapshot {
 
   bool get isEmpty => tasks.isEmpty;
   bool get isNotEmpty => tasks.isNotEmpty;
+  bool get requiresManualRetry => tasks.any((task) => task.requiresManualRetry);
   DownloadQueueTask? get activeTask => tasks.isEmpty ? null : tasks.first;
   int get remainingCount => tasks.length;
 

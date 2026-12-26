@@ -46,20 +46,24 @@ extension _DownloadPathUtils on ComicDownloadService {
     return value is String ? value.trim() : '';
   }
 
-  String _cachedComicDetailUri(CachedComicLibraryEntry entry) {
-    if (entry.comicHref.trim().isNotEmpty) {
-      return _rewriteAllowedUri(entry.comicHref);
-    }
+  String _cachedCatalogHref(CachedComicLibraryEntry entry) {
+    if (entry.comicHref.isNotEmpty) return entry.comicHref;
     for (final CachedChapterEntry chapter in entry.chapters) {
-      final String derived = _deriveComicUri(
-        chapter.chapterHref.isNotEmpty
-            ? chapter.chapterHref
-            : chapter.sourceUri,
-      );
-      if (derived.isNotEmpty) {
-        return derived;
+      for (final href in [chapter.chapterHref, chapter.sourceUri]) {
+        final path = Uri.tryParse(href)?.path;
+        if (path != null &&
+            path.contains('/chapter/') &&
+            !path.endsWith('/chapter/')) {
+          return _deriveComicUri(href);
+        }
       }
     }
+    return '';
+  }
+
+  String _cachedComicDetailUri(CachedComicLibraryEntry entry) {
+    final href = _cachedCatalogHref(entry);
+    if (href.isNotEmpty) return _rewriteAllowedUri(href);
     final String slug = Uri.encodeComponent(
       entry.comicTitle.isEmpty ? 'offline' : entry.comicTitle,
     );

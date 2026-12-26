@@ -92,8 +92,11 @@ class DownloadQueueManager implements DownloadMigrationQueue {
   Future<void> restoreQueue() async {
     isRestoringNotifier.value = true;
     try {
-      final DownloadQueueSnapshot restored = await _queueStore.read();
+      var restored = await _queueStore.read();
       if (_disposed) return;
+      if (!restored.isPaused && restored.requiresManualRetry) {
+        restored = restored.copyWith(isPaused: true);
+      }
       _activeLease = null;
       snapshotNotifier.value = restored;
       _retryScheduler.sync(restored);
@@ -407,19 +410,12 @@ class DownloadQueueManager implements DownloadMigrationQueue {
       await _queueIdle?.future;
       return wasRunning;
     } catch (_) {
-      _storageSwitchPending = false;
-      if (!_disposed &&
-          wasRunning &&
-          snapshot.isNotEmpty &&
-          snapshot.isPaused) {
-        try {
-          // Restore memory even if the same store also rejects this write.
-          await _persistSnapshot(snapshot.copyWith(isPaused: false));
-        } catch (_) {
-          // The original suspend failure remains the caller's error.
-        }
+      try {
+        await resumeAfterStorageSwitch(wasRunning);
+      } catch (_) {
+        // The original suspend failure remains the caller's error.
+        continueDownloads();
       }
-      continueDownloads();
       rethrow;
     }
   }
@@ -428,7 +424,10 @@ class DownloadQueueManager implements DownloadMigrationQueue {
   Future<void> resumeAfterStorageSwitch(bool wasRunning) async {
     _storageSwitchPending = false;
     if (_disposed) return;
-    if (wasRunning && snapshot.isNotEmpty && snapshot.isPaused) {
+    if (wasRunning &&
+        snapshot.isNotEmpty &&
+        snapshot.isPaused &&
+        !snapshot.requiresManualRetry) {
       await _persistSnapshot(snapshot.copyWith(isPaused: false));
     }
     continueDownloads();
@@ -599,6 +598,7 @@ class DownloadQueueManager implements DownloadMigrationQueue {
     tasks[index] = updatedTask;
     final DownloadQueueSnapshot nextSnapshot = currentSnapshot.copyWith(
       tasks: tasks,
+      isPaused: currentSnapshot.isPaused || updatedTask.requiresManualRetry,
     );
     if (persist) {
       await _persistSnapshot(nextSnapshot);
@@ -667,11 +667,8 @@ class DownloadQueueManager implements DownloadMigrationQueue {
     );
     await host.update(failed);
     if (_disposed || host.currentTask == null) return;
-    if (failed.nextRetryAt == null) {
-      await _persistSnapshot(snapshot.copyWith(isPaused: true));
-    }
     _notify(
-      failed.nextRetryAt == null
+      failed.requiresManualRetry
           ? '缓存失败：${failed.errorMessage}'
           : '缓存失败：${failed.errorMessage}，${_retryPolicy.delay.inSeconds}秒后自动重试',
     );

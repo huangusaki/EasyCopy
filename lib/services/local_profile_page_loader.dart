@@ -16,22 +16,22 @@ class LocalProfilePageLoader {
   final LocalLibraryStore _libraryStore;
   final SiteApiClient _apiClient;
   final SiteSession _session;
+  Future<ProfileHistoryItem?>? _pendingContinueReading;
 
   Future<ProfilePageData> loadProfile(
     Uri uri, {
     required String authScope,
   }) async {
-    final ProfilePageData localPage = await loadLocalProfile(
-      uri,
-      authScope: authScope,
-    );
     final ProfileSubview view = AppConfig.profileSubviewForUri(uri);
-    if (!localPage.isLoggedIn || view.isLocalOnly) {
-      return localPage;
+    final local = loadLocalProfile(uri, authScope: authScope);
+    if (authScope == LocalLibraryStore.guestScope || view.isLocalOnly) {
+      return local;
     }
 
-    final ProfilePageData serverPage = await _apiClient.loadProfile(uri: uri);
-    // Continue reading is always local and should not use server history.
+    final [localPage, serverPage] = await Future.wait([
+      local,
+      _apiClient.loadProfile(uri: uri),
+    ]);
     return serverPage.copyWith(
       continueReading: localPage.continueReading,
       clearContinueReading: localPage.continueReading == null,
@@ -51,7 +51,6 @@ class LocalProfilePageLoader {
 
     final bool isLoggedIn = authScope != LocalLibraryStore.guestScope;
     final String guestScope = LocalLibraryStore.guestScope;
-    final String continueScope = LocalLibraryStore.continueReadingScope;
 
     if (view == ProfileSubview.blocked) {
       final blockedPage = await _libraryStore.readBlockedPage(page: activePage);
@@ -73,31 +72,13 @@ class LocalProfilePageLoader {
 
     ProfileHistoryItem? continueReading;
     if (view == ProfileSubview.root) {
-      final ProfileHistoryItem? globalContinue = await _libraryStore
-          .latestContinueReading(continueScope);
-      continueReading = globalContinue;
-      if (globalContinue == null) {
-        // Migration fallback: older builds stored continue-reading progress
-        // inside guest/auth scopes. Keep displaying it and best-effort copy
-        // into the global continue-reading scope.
-        continueReading ??= isLoggedIn
-            ? await _libraryStore.latestContinueReading(authScope)
-            : null;
-        continueReading ??= await _libraryStore.latestContinueReading(
-          guestScope,
-        );
-        if (continueReading != null) {
-          try {
-            await _libraryStore.importHistory(
-              continueScope,
-              <ProfileHistoryItem>[continueReading],
-              maxEntries: 1,
-            );
-          } catch (_) {
-            // Best-effort migration only.
-          }
-        }
-      }
+      // 首次打开时占位页与远端请求共享正在进行的本地查询。
+      _pendingContinueReading ??= _libraryStore
+          .latestContinueReading()
+          .whenComplete(() {
+            _pendingContinueReading = null;
+          });
+      continueReading = await _pendingContinueReading;
     }
 
     final (

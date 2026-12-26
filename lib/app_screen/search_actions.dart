@@ -10,19 +10,16 @@ import 'package:reader/widgets/clear_search_history_dialog.dart';
 typedef SearchUriLoader =
     Future<void> Function(
       Uri uri, {
-      int? sourceTabIndex,
       int? targetTabIndexOverride,
       required NavigationIntent historyMode,
     });
-
-typedef SearchUiUpdater = void Function([VoidCallback? mutation]);
 
 class AppSearchActions {
   AppSearchActions({
     required SearchHistoryStore historyStore,
     required Uri Function() currentUri,
     required int Function() selectedIndex,
-    required SearchUiUpdater updateUi,
+    required VoidCallback updateUi,
     required void Function(String message) showNotice,
     required SearchUriLoader loadUri,
   }) : _historyStore = historyStore,
@@ -31,23 +28,21 @@ class AppSearchActions {
        _updateUi = updateUi,
        _showNotice = showNotice,
        _loadUri = loadUri {
-    _historyStore.addListener(_historyChanged);
+    _historyStore.addListener(_updateUi);
   }
 
   final SearchHistoryStore _historyStore;
   final Uri Function() _currentUri;
   final int Function() _selectedIndex;
-  final SearchUiUpdater _updateUi;
+  final VoidCallback _updateUi;
   final void Function(String message) _showNotice;
   final SearchUriLoader _loadUri;
 
   final TextEditingController textController = TextEditingController();
   List<String> get entries => _historyStore.items;
 
-  void _historyChanged() => _updateUi();
-
   void dispose() {
-    _historyStore.removeListener(_historyChanged);
+    _historyStore.removeListener(_updateUi);
     textController.dispose();
   }
 
@@ -65,34 +60,20 @@ class AppSearchActions {
     );
   }
 
-  void submit(
-    String value, {
-    int? sourceTabIndex,
-    int? targetTabIndexOverride,
-    NavigationIntent historyMode = NavigationIntent.push,
-  }) {
+  void _submit(String value, {int? targetTabIndexOverride}) {
     final String query = value.trim();
     if (query.isEmpty) {
       return;
     }
     prime(query);
-    record(query);
+    unawaited(_historyStore.record(query));
     unawaited(
       _loadUri(
         AppConfig.buildSearchUri(query),
-        sourceTabIndex: sourceTabIndex,
         targetTabIndexOverride: targetTabIndexOverride,
-        historyMode: historyMode,
+        historyMode: NavigationIntent.push,
       ),
     );
-  }
-
-  void record(String query) {
-    final String normalized = query.trim();
-    if (normalized.isEmpty) {
-      return;
-    }
-    unawaited(_historyStore.record(normalized));
   }
 
   Future<void> removeHistoryEntry(String query) async {
@@ -122,11 +103,7 @@ class AppSearchActions {
   }
 
   void submitFromCurrentStack(String value) {
-    submit(
-      value,
-      sourceTabIndex: _selectedIndex(),
-      targetTabIndexOverride: _selectedIndex(),
-    );
+    _submit(value, targetTabIndexOverride: _selectedIndex());
   }
 
   bool get keepDiscoverSearchInStack {
@@ -138,23 +115,21 @@ class AppSearchActions {
       submitFromCurrentStack(value);
       return;
     }
-    submit(value);
+    _submit(value);
   }
 
   void clearVisibleDiscoverSearch() {
+    textController.clear();
     if (_currentUri().path == '/search') {
-      textController.clear();
-      final bool keepInStack = keepDiscoverSearchInStack;
       unawaited(
         _loadUri(
           AppConfig.resolvePath('/comics'),
-          sourceTabIndex: keepInStack ? _selectedIndex() : null,
-          targetTabIndexOverride: keepInStack ? _selectedIndex() : null,
+          targetTabIndexOverride: keepDiscoverSearchInStack
+              ? _selectedIndex()
+              : null,
           historyMode: NavigationIntent.preserve,
         ),
       );
-      return;
     }
-    _updateUi(textController.clear);
   }
 }

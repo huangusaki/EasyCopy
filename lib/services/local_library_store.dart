@@ -74,50 +74,6 @@ class LocalLibraryStore {
     }
   }
 
-  Future<void> importHistory(
-    String scope,
-    Iterable<ProfileHistoryItem> items, {
-    int maxEntries = maxHistoryEntries,
-    int? baseVisitedAtMs,
-  }) async {
-    await ensureInitialized();
-    final String normalizedScope = scope.trim();
-    if (normalizedScope.isEmpty) {
-      return;
-    }
-    final int effectiveMaxEntries = maxEntries < 1 ? 1 : maxEntries;
-    final int baseMs = baseVisitedAtMs ?? _now().millisecondsSinceEpoch;
-    final sqflite.Batch batch = _database!.batch();
-    int index = 0;
-    for (final ProfileHistoryItem item in items) {
-      if (index >= effectiveMaxEntries) {
-        break;
-      }
-      final String comicHref = item.comicHref.trim();
-      final String comicPathKey = _pathKeyForHref(comicHref);
-      if (comicPathKey.isEmpty) {
-        continue;
-      }
-      final String id = _entryId(normalizedScope, comicPathKey);
-      final int visitedAtMs =
-          _parseTimestamp(item.visitedAt) ?? (baseMs - index);
-      batch.insert(_historyTable, <String, Object?>{
-        'id': id,
-        'scope': normalizedScope,
-        'comic_path_key': comicPathKey,
-        'title': item.title.trim(),
-        'cover_url': item.coverUrl.trim(),
-        'comic_href': comicHref,
-        'chapter_label': item.chapterLabel.trim(),
-        'chapter_href': item.chapterHref.trim(),
-        'visited_at_ms': visitedAtMs,
-      }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
-      index += 1;
-    }
-    await batch.commit(noResult: true);
-    await _trimHistory(normalizedScope);
-  }
-
   Future<bool> isCollected(String scope, String comicHref) async {
     await ensureInitialized();
     final String normalizedScope = scope.trim();
@@ -483,23 +439,34 @@ class LocalLibraryStore {
     return (items, total);
   }
 
-  Future<ProfileHistoryItem?> latestContinueReading(String scope) async {
+  Future<ProfileHistoryItem?> latestContinueReading() async {
     await ensureInitialized();
-    final String normalizedScope = scope.trim();
-    if (normalizedScope.isEmpty) {
-      return null;
+    Future<Map<String, Object?>?> latest(String scope) async {
+      final rows = await _database!.query(
+        _historyTable,
+        where: "scope = ? AND chapter_href != ''",
+        whereArgs: [scope],
+        orderBy: 'visited_at_ms DESC',
+        limit: 1,
+      );
+      return rows.firstOrNull;
     }
-    final List<Map<String, Object?>> rows = await _database!.query(
-      _historyTable,
-      where: 'scope = ? AND chapter_href != ?',
-      whereArgs: <Object>[normalizedScope, ''],
-      orderBy: 'visited_at_ms DESC',
-      limit: 1,
-    );
-    if (rows.isEmpty) {
-      return null;
+
+    final current = await latest(continueReadingScope);
+    if (current != null) return _historyItem(current);
+    final guest = await latest(guestScope);
+    if (guest == null) return null;
+    // 两份记录独立保存。只在全局缺失时补回游客记录，保留原始时间。
+    try {
+      await _database!.insert(_historyTable, {
+        ...guest,
+        'id': _entryId(continueReadingScope, guest['comic_path_key'] as String),
+        'scope': continueReadingScope,
+      }, conflictAlgorithm: sqflite.ConflictAlgorithm.ignore);
+    } on sqflite.DatabaseException {
+      // 写入失败仍可展示游客记录。
     }
-    return _historyItem(rows.first);
+    return _historyItem(guest);
   }
 
   ProfileHistoryItem _historyItem(Map<String, Object?> row) {
@@ -512,6 +479,24 @@ class LocalLibraryStore {
       chapterHref: (row['chapter_href'] as String?)?.trim() ?? '',
       visitedAt: visitedAtMs <= 0 ? '' : _formatTimestamp(visitedAtMs),
     );
+  }
+
+  static Future<void> _createBlockedContent(sqflite.Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS $_blockedTable (
+        id TEXT PRIMARY KEY,
+        type TEXT NOT NULL,
+        item_key TEXT NOT NULL,
+        label TEXT NOT NULL,
+        href TEXT NOT NULL,
+        added_at_ms INTEGER NOT NULL,
+        UNIQUE(type, item_key)
+      )
+    ''');
+    await db.execute('''
+      CREATE INDEX IF NOT EXISTS idx_blocked_type_added_at
+      ON $_blockedTable(type, added_at_ms DESC)
+    ''');
   }
 
   Future<void> _initialize() async {
@@ -568,21 +553,7 @@ class LocalLibraryStore {
             CREATE INDEX IF NOT EXISTS idx_history_scope_visited_at
             ON $_historyTable(scope, visited_at_ms)
           ''');
-          await db.execute('''
-            CREATE TABLE IF NOT EXISTS $_blockedTable (
-              id TEXT PRIMARY KEY,
-              type TEXT NOT NULL,
-              item_key TEXT NOT NULL,
-              label TEXT NOT NULL,
-              href TEXT NOT NULL,
-              added_at_ms INTEGER NOT NULL,
-              UNIQUE(type, item_key)
-            )
-          ''');
-          await db.execute('''
-            CREATE INDEX IF NOT EXISTS idx_blocked_type_added_at
-            ON $_blockedTable(type, added_at_ms DESC)
-          ''');
+          await _createBlockedContent(db);
           await db.execute(_createViewedCatalogs);
         },
         onUpgrade: (sqflite.Database db, int oldVersion, int newVersion) async {
@@ -602,23 +573,7 @@ class LocalLibraryStore {
               ON $_collectionsTable(scope, title COLLATE NOCASE)
             ''');
           }
-          if (oldVersion < 5) {
-            await db.execute('''
-              CREATE TABLE IF NOT EXISTS $_blockedTable (
-                id TEXT PRIMARY KEY,
-                type TEXT NOT NULL,
-                item_key TEXT NOT NULL,
-                label TEXT NOT NULL,
-                href TEXT NOT NULL,
-                added_at_ms INTEGER NOT NULL,
-                UNIQUE(type, item_key)
-              )
-            ''');
-            await db.execute('''
-              CREATE INDEX IF NOT EXISTS idx_blocked_type_added_at
-              ON $_blockedTable(type, added_at_ms DESC)
-            ''');
-          }
+          if (oldVersion < 5) await _createBlockedContent(db);
           if (oldVersion < 6) {
             await db.execute('DROP TABLE IF EXISTS library_meta');
           }
@@ -678,27 +633,6 @@ class LocalLibraryStore {
   static String _pathKeyForHref(String href) => UriKeys.rawPathKey(href);
 
   static String _twoDigits(int value) => value >= 10 ? '$value' : '0$value';
-
-  static int? _parseTimestamp(String value) {
-    final String trimmed = value.trim();
-    if (trimmed.isEmpty) {
-      return null;
-    }
-    final int? milliseconds = int.tryParse(trimmed);
-    if (milliseconds != null && milliseconds > 0) {
-      // 大数按毫秒，小数按秒。
-      if (milliseconds > 100000000000) {
-        return milliseconds;
-      }
-      if (milliseconds > 1000000000) {
-        return milliseconds * 1000;
-      }
-    }
-    final DateTime? parsed =
-        DateTime.tryParse(trimmed) ??
-        DateTime.tryParse(trimmed.replaceFirst(' ', 'T'));
-    return parsed?.millisecondsSinceEpoch;
-  }
 
   static String _formatTimestamp(int millisecondsSinceEpoch) {
     final DateTime dt = DateTime.fromMillisecondsSinceEpoch(

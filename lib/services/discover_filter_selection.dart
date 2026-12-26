@@ -41,7 +41,6 @@ Uri resolveDiscoverFilterUri(
 
 DiscoverPageData applyDiscoverFilterSelection(
   DiscoverPageData page, {
-  required Uri currentUri,
   required Uri targetUri,
 }) {
   final Uri loadedUri = Uri.parse(page.uri);

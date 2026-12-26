@@ -295,14 +295,6 @@ class AndroidDocumentTreeBridge {
     return rawBytes ?? Uint8List(0);
   }
 
-  Future<Uint8List> readBytesFromUri(String documentUri) async {
-    final Uint8List? rawBytes = await _methodChannel.invokeMethod<Uint8List>(
-      'readBytesFromUri',
-      <String, Object?>{'documentUri': documentUri},
-    );
-    return rawBytes ?? Uint8List(0);
-  }
-
   Future<void> stageFile({
     required String treeUri,
     required String relativePath,

@@ -231,6 +231,18 @@ extension _AppScreenWebviewPipeline on _AppScreenState {
       );
   }
 
+  Future<SitePage?> _decodeBridgeMessage(
+    JavaScriptMessage message,
+    int expectedLoadId,
+  ) async {
+    final Object? payload = jsonDecode(message.message);
+    if (payload is! Map<String, Object?> ||
+        payload.remove('loadId') != expectedLoadId) {
+      return null;
+    }
+    return WebViewPagePayloadDecoder.restore(payload);
+  }
+
   Future<void> _handleBridgeMessage(JavaScriptMessage message) async {
     final StandardPageLoadHandle<SitePage>? pendingLoad = _pendingPageLoad;
     if (pendingLoad == null || pendingLoad.completer.isCompleted) {
@@ -238,23 +250,9 @@ extension _AppScreenWebviewPipeline on _AppScreenState {
       return;
     }
     try {
-      final Object? decoded = jsonDecode(message.message);
-      if (decoded is! Map) {
-        return;
-      }
-
-      final Map<String, Object?> payload = decoded.map(
-        (Object? key, Object? value) => MapEntry(key.toString(), value),
-      );
-
-      final int loadId = (payload['loadId'] as num?)?.toInt() ?? -1;
-      if (loadId != pendingLoad.loadId) {
-        return;
-      }
-
-      payload.remove('loadId');
-      final SitePage page = await WebViewPagePayloadDecoder.restore(payload);
-      if (!_standardPageLoadController.isCurrent(pendingLoad) ||
+      final page = await _decodeBridgeMessage(message, pendingLoad.loadId);
+      if (page == null ||
+          !_standardPageLoadController.isCurrent(pendingLoad) ||
           pendingLoad.completer.isCompleted) {
         return;
       }
@@ -289,22 +287,12 @@ extension _AppScreenWebviewPipeline on _AppScreenState {
     }
 
     try {
-      final Object? decoded = jsonDecode(message.message);
-      if (decoded is! Map) {
-        return;
-      }
-
-      final Map<String, Object?> payload = decoded.map(
-        (Object? key, Object? value) => MapEntry(key.toString(), value),
+      final page = await _decodeBridgeMessage(
+        message,
+        _web.downloadActiveLoadId,
       );
-      final int loadId = (payload['loadId'] as num?)?.toInt() ?? -1;
-      if (loadId != _web.downloadActiveLoadId) {
-        return;
-      }
-
-      payload.remove('loadId');
-      final SitePage page = await WebViewPagePayloadDecoder.restore(payload);
-      if (!identical(_web.downloadExtractionCompleter, completer) ||
+      if (page == null ||
+          !identical(_web.downloadExtractionCompleter, completer) ||
           completer.isCompleted) {
         return;
       }

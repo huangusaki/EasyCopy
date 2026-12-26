@@ -58,18 +58,17 @@ class AppPreferencesStore {
     return preferences;
   }
 
-  Future<void> write(AppPreferences preferences) async {
-    final ProxyCredentials? creds = NetworkPreferences.extractProxyCredentials(
-      preferences.networkPreferences.customProxyUrl,
-    );
+  Future<void> write(
+    AppPreferences preferences, {
+    bool proxyChanged = false,
+  }) async {
     await _file.write(preferences);
-    try {
-      await _proxyCredentialsStore.save(
-        proxyUrl: preferences.networkPreferences.customProxyUrl,
-        credentials: creds,
-      );
-    } catch (_) {
-      // 普通 JSON 已不含明文凭据；安全存储不可用时静默容错。
-    }
+    // 启动时可能只读到脱敏地址，保存其他偏好时不能据此清除凭据。
+    if (!proxyChanged) return;
+    final proxyUrl = preferences.networkPreferences.customProxyUrl;
+    await _proxyCredentialsStore.save(
+      proxyUrl: proxyUrl,
+      credentials: NetworkPreferences.extractProxyCredentials(proxyUrl),
+    );
   }
 }

@@ -12,6 +12,9 @@ typedef ReaderProgressNowProvider = DateTime Function();
 
 enum ReaderProgressMode { scroll, paged }
 
+/// 视口中心所在的图片及其在图内的相对位置。
+typedef ReaderScrollAnchor = ({int index, double fraction});
+
 @immutable
 class ReaderPosition {
   const ReaderPosition({
@@ -19,10 +22,18 @@ class ReaderPosition {
     this.offset = 0,
     this.pageIndex = 0,
     this.pageOffset = 0,
+    this.anchor,
   });
 
-  factory ReaderPosition.scroll({double offset = 0}) {
-    return ReaderPosition(mode: ReaderProgressMode.scroll, offset: offset);
+  factory ReaderPosition.scroll({
+    double offset = 0,
+    ReaderScrollAnchor? anchor,
+  }) {
+    return ReaderPosition(
+      mode: ReaderProgressMode.scroll,
+      offset: offset,
+      anchor: anchor,
+    );
   }
 
   factory ReaderPosition.paged({int pageIndex = 0, double pageOffset = 0}) {
@@ -37,6 +48,7 @@ class ReaderPosition {
   final double offset;
   final int pageIndex;
   final double pageOffset;
+  final ReaderScrollAnchor? anchor;
 
   bool get isScroll => mode == ReaderProgressMode.scroll;
 
@@ -48,58 +60,44 @@ class ReaderProgressEntry {
   const ReaderProgressEntry({
     required this.comicPathKey,
     required this.position,
-    required this.updatedAt,
-    this.chapterPathKey = '',
+    required this.chapterPathKey,
   });
 
   factory ReaderProgressEntry.fromRow(Map<String, Object?> row) {
+    final mode = (row['mode'] as String?)?.trim();
+    final index = ((row['page_index'] as num?) ?? 0).round().clamp(0, 999999);
+    final pageOffset = ((row['page_offset'] as num?) ?? 0).toDouble();
     return ReaderProgressEntry(
       comicPathKey: (row['comic_path_key'] as String?)?.trim() ?? '',
       chapterPathKey: (row['chapter_path_key'] as String?)?.trim() ?? '',
-      position: ReaderPosition(
-        mode: ((row['mode'] as String?)?.trim() ?? 'scroll') == 'paged'
-            ? ReaderProgressMode.paged
-            : ReaderProgressMode.scroll,
-        offset: ((row['offset'] as num?) ?? 0).toDouble(),
-        pageIndex: ((row['page_index'] as num?) ?? 0).round().clamp(0, 999999),
-        pageOffset: ((row['page_offset'] as num?) ?? 0).toDouble(),
-      ),
-      updatedAt:
-          DateTime.tryParse((row['updated_at'] as String?) ?? '') ??
-          DateTime.fromMillisecondsSinceEpoch(0),
+      position: mode == 'paged'
+          ? ReaderPosition.paged(pageIndex: index, pageOffset: pageOffset)
+          : ReaderPosition.scroll(
+              offset: ((row['offset'] as num?) ?? 0).toDouble(),
+              anchor: mode == 'scrollImage'
+                  ? (index: index, fraction: pageOffset)
+                  : null,
+            ),
     );
   }
 
   final String comicPathKey;
   final String chapterPathKey;
   final ReaderPosition position;
-  final DateTime updatedAt;
 
-  ReaderProgressEntry copyWith({
-    String? comicPathKey,
-    String? chapterPathKey,
-    ReaderPosition? position,
-    DateTime? updatedAt,
-  }) {
-    return ReaderProgressEntry(
-      comicPathKey: comicPathKey ?? this.comicPathKey,
-      chapterPathKey: chapterPathKey ?? this.chapterPathKey,
-      position: position ?? this.position,
-      updatedAt: updatedAt ?? this.updatedAt,
-    );
-  }
-
-  Map<String, Object?> toRow() {
+  Map<String, Object?> toRow(DateTime updatedAt) {
+    // 滚动和翻页互斥，复用原页码、页内偏移列，不改表或批量转换旧进度。
+    final anchor = position.anchor;
     return <String, Object?>{
       'comic_path_key': comicPathKey,
       'chapter_path_key': chapterPathKey,
       'mode': switch (position.mode) {
-        ReaderProgressMode.scroll => 'scroll',
+        ReaderProgressMode.scroll => anchor == null ? 'scroll' : 'scrollImage',
         ReaderProgressMode.paged => 'paged',
       },
       'offset': position.offset,
-      'page_index': position.pageIndex,
-      'page_offset': position.pageOffset,
+      'page_index': anchor?.index ?? position.pageIndex,
+      'page_offset': anchor?.fraction ?? position.pageOffset,
       'updated_at': updatedAt.toIso8601String(),
     };
   }
@@ -119,19 +117,9 @@ class ReaderProgressStore {
   static const String _tableName = 'reader_progress';
   static const String _visitedTableName = 'reader_visited_chapters';
   static const String _databaseName = 'reader_state.db';
-  static const String _updatedAtIndexName = 'idx_reader_progress_updated_at';
-  static const Set<String> _expectedColumnNames = <String>{
-    'comic_path_key',
-    'chapter_path_key',
-    'mode',
-    'offset',
-    'page_index',
-    'page_offset',
-    'updated_at',
-  };
   static const String _createTableStatement =
       '''
-    CREATE TABLE IF NOT EXISTS $_tableName (
+    CREATE TABLE $_tableName (
       comic_path_key TEXT PRIMARY KEY,
       chapter_path_key TEXT NOT NULL DEFAULT '',
       mode TEXT NOT NULL DEFAULT 'scroll',
@@ -139,6 +127,14 @@ class ReaderProgressStore {
       page_index INTEGER NOT NULL DEFAULT 0,
       page_offset REAL NOT NULL DEFAULT 0,
       updated_at TEXT NOT NULL DEFAULT ''
+    )
+  ''';
+  static const String _createVisitedTable =
+      '''
+    CREATE TABLE $_visitedTableName (
+      comic_path_key TEXT NOT NULL,
+      chapter_path_key TEXT NOT NULL,
+      PRIMARY KEY (comic_path_key, chapter_path_key)
     )
   ''';
 
@@ -216,7 +212,6 @@ class ReaderProgressStore {
     if (chapterPathKey.isEmpty) return;
     final normalized = position == null ? null : _normalizePosition(position);
     await _writes.run(() {
-      final DateTime now = _now();
       final existing = _entries[comicPathKey];
       final nextPosition =
           normalized ??
@@ -228,7 +223,6 @@ class ReaderProgressStore {
           comicPathKey: comicPathKey,
           chapterPathKey: chapterPathKey,
           position: nextPosition,
-          updatedAt: now,
         ),
       );
     });
@@ -277,31 +271,32 @@ class ReaderProgressStore {
     final String path = await _databasePath();
     final sqflite.DatabaseFactory databaseFactory =
         _databaseFactory ?? sqflite.databaseFactory;
-    bool schemaChecked = false;
     _database = await databaseFactory.openDatabase(
       path,
       options: sqflite.OpenDatabaseOptions(
         version: 3,
         onCreate: (sqflite.Database db, int version) async {
-          await _ensureDatabaseSchema(db);
-          schemaChecked = true;
+          await db.execute(_createTableStatement);
+          await db.execute(_createVisitedTable);
         },
         onUpgrade: (sqflite.Database db, int oldVersion, int newVersion) async {
-          await _ensureDatabaseSchema(db);
-          schemaChecked = true;
+          await db.execute(_createVisitedTable);
           await db.execute('''
             INSERT OR IGNORE INTO $_visitedTableName (comic_path_key, chapter_path_key)
             SELECT comic_path_key, chapter_path_key FROM $_tableName
             WHERE comic_path_key != '' AND chapter_path_key != ''
           ''');
         },
-        onOpen: (sqflite.Database db) async {
-          if (!schemaChecked) await _ensureDatabaseSchema(db);
-        },
+        // v2.8.0 和 v2.9.0 已使用同一库版本，仍有旧时间索引。
+        onOpen: (db) =>
+            db.execute('DROP INDEX IF EXISTS idx_reader_progress_updated_at'),
       ),
     );
 
-    final List<Map<String, Object?>> rows = await _database!.query(_tableName);
+    final rows = await _database!.rawQuery('''
+      SELECT comic_path_key, chapter_path_key, mode, offset, page_index, page_offset
+      FROM $_tableName
+    ''');
     for (final row in rows) {
       final entry = ReaderProgressEntry.fromRow(row);
       _entries[entry.comicPathKey] = entry;
@@ -333,6 +328,7 @@ class ReaderProgressStore {
       );
     }
     return ReaderPosition.scroll(
+      anchor: position.anchor,
       offset: position.offset.isFinite && position.offset >= 0
           ? position.offset
           : 0,
@@ -356,7 +352,7 @@ class ReaderProgressStore {
     await _database!.transaction((sqflite.Transaction transaction) async {
       await transaction.insert(
         _tableName,
-        entry.toRow(),
+        entry.toRow(_now()),
         conflictAlgorithm: sqflite.ConflictAlgorithm.replace,
       );
       if (firstVisit) {
@@ -371,40 +367,5 @@ class ReaderProgressStore {
         .putIfAbsent(entry.comicPathKey, () => <String>{})
         .add(entry.chapterPathKey);
     if (firstVisit || chapterChanged) chapterRevision.value += 1;
-  }
-
-  Future<void> _ensureDatabaseSchema(sqflite.Database db) async {
-    await db.execute('''
-      CREATE TABLE IF NOT EXISTS $_visitedTableName (
-        comic_path_key TEXT NOT NULL,
-        chapter_path_key TEXT NOT NULL,
-        PRIMARY KEY (comic_path_key, chapter_path_key)
-      )
-    ''');
-    final Set<String> existingColumns = await _tableColumns(db);
-    if (existingColumns.isNotEmpty &&
-        !setEquals(existingColumns, _expectedColumnNames)) {
-      await _recreateDatabaseSchema(db);
-      return;
-    }
-    await db.execute(_createTableStatement);
-    await db.execute('DROP INDEX IF EXISTS $_updatedAtIndexName');
-  }
-
-  Future<void> _recreateDatabaseSchema(sqflite.Database db) async {
-    await db.execute('DROP TABLE IF EXISTS $_tableName');
-    await db.execute(_createTableStatement);
-  }
-
-  Future<Set<String>> _tableColumns(sqflite.Database db) async {
-    final List<Map<String, Object?>> rows = await db.rawQuery(
-      'PRAGMA table_info($_tableName)',
-    );
-    return rows
-        .map(
-          (Map<String, Object?> row) => (row['name'] as String?)?.trim() ?? '',
-        )
-        .where((String name) => name.isNotEmpty)
-        .toSet();
   }
 }

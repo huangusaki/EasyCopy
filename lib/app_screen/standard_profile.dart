@@ -7,9 +7,7 @@ extension _AppScreenProfileSections on _AppScreenState {
         AppConfig.profileSubviewForUri(_currentUri) != ProfileSubview.root) {
       return;
     }
-    final latest = await _services.localLibraryStore.latestContinueReading(
-      LocalLibraryStore.continueReadingScope,
-    );
+    final latest = await _services.localLibraryStore.latestContinueReading();
     if (!mounted || !identical(page, _page) || latest == null) return;
     final previous = page.continueReading;
     if (previous?.chapterHref == latest.chapterHref &&
