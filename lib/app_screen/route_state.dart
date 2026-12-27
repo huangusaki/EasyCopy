@@ -6,14 +6,12 @@ class AppRouteState {
   const AppRouteState({
     required this.page,
     required this.currentUri,
-    required this.selectedIndex,
     required this.isAuthenticated,
     required this.discoverFilterExpanded,
   });
 
   final SitePage? page;
   final Uri currentUri;
-  final int selectedIndex;
   final bool isAuthenticated;
   final bool discoverFilterExpanded;
 
@@ -36,12 +34,6 @@ class AppRouteState {
         currentPage is ProfilePageData;
   }
 
-  bool get shouldShowHeaderCard =>
-      !isPrimaryTabContent &&
-      !isDetailRoute &&
-      !isSecondaryProfileRoute &&
-      !isSecondaryDiscoverRoute;
-
   bool get shouldShowBackButton {
     final SitePage? currentPage = page;
     return isSecondaryDiscoverRoute ||
@@ -57,22 +49,6 @@ class AppRouteState {
 
   bool get isSecondaryProfileRoute =>
       route_utils.isSecondaryProfileRoute(currentUri);
-
-  String get pageTitle {
-    if (route_utils.isProfileUri(currentUri)) {
-      return AppConfig.profileSubviewTitle(
-        AppConfig.profileSubviewForUri(currentUri),
-      );
-    }
-    final SitePage? currentPage = page;
-    if (currentPage == null) {
-      if (isDetailRoute) {
-        return '漫画详情';
-      }
-      return appDestinations[selectedIndex].label;
-    }
-    return currentPage.title;
-  }
 
   bool isUserScopedDetailUri(Uri uri) {
     return isAuthenticated && AppConfig.isDetailCatalogUri(uri);

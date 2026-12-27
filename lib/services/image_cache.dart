@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:reader/config/app_config.dart';
 import 'package:reader/services/network_transport.dart';
+import 'package:reader/utils/platform_capabilities.dart';
 
 const int readerPrefetchLimit = 10;
 const int readerPriorityPrefetchLimit = 2;
@@ -190,7 +191,9 @@ class AppImageCaches {
   static Map<String, String> readerImageHeaders(String referer) {
     return <String, String>{
       'User-Agent': AppConfig.desktopUserAgent,
-      'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+      'Accept': PlatformCapabilities.supportsAvif
+          ? 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8'
+          : 'image/webp,image/apng,image/jpeg,image/png,image/gif',
       if (referer.trim().isNotEmpty) 'Referer': referer.trim(),
     };
   }

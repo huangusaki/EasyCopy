@@ -128,21 +128,6 @@ class AppConfig {
     }
   }
 
-  static String profileSubviewTitle(ProfileSubview view) {
-    switch (view) {
-      case ProfileSubview.root:
-        return '我的';
-      case ProfileSubview.collections:
-        return '我的收藏';
-      case ProfileSubview.history:
-        return '浏览历史';
-      case ProfileSubview.cached:
-        return '已缓存漫画';
-      case ProfileSubview.blocked:
-        return '已屏蔽';
-    }
-  }
-
   static int profilePageForUri(Uri uri) {
     final Uri normalizedUri = rewriteToCurrentHost(uri);
     final int? parsed = int.tryParse(

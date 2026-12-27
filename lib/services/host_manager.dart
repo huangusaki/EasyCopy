@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:reader/services/host_settings_store.dart';
 import 'package:reader/services/network_client.dart';
 import 'package:reader/services/network_transport.dart';
+import 'package:reader/services/system_proxy_resolver.dart';
 import 'package:sqflite/sqflite.dart' as sqflite;
 
 const String defaultDesktopUserAgent =
@@ -221,12 +222,33 @@ class HostManager extends ChangeNotifier {
   Future<bool> checkReachability() async {
     await ensureInitialized();
     final String host = currentHost;
-    final bool reachable = await _canReachHost(host);
-    if (host != currentHost) return checkReachability();
-    if (reachable) {
-      _lastReachabilityScan = null;
-      return true;
+    try {
+      await NetworkClient.head(
+        _client,
+        Uri.https(host, '/'),
+        headers: {'User-Agent': _userAgent, 'Cache-Control': 'no-cache'},
+        timeout: probeTimeout,
+      );
+    } catch (error) {
+      if (error is! TimeoutException &&
+          error is! IOException &&
+          error is! http.ClientException &&
+          error is! SystemProxyConfigurationException) {
+        rethrow;
+      }
+      if (host != currentHost) return checkReachability();
+      if (await _checkAlternateHosts()) return true;
+      // 各域名可能命中不同的代理规则，只有备用站也不可用时才报告配置问题。
+      if (error is SystemProxyConfigurationException) rethrow;
+      return false;
     }
+    // 包括拒绝 HEAD 的 405 及服务端错误：收到响应即可确认网络可达。
+    if (host != currentHost) return checkReachability();
+    _lastReachabilityScan = null;
+    return true;
+  }
+
+  Future<bool> _checkAlternateHosts() async {
     if (_sessionPinnedHost != null || knownHosts.length < 2) return false;
 
     // 断网时仍频繁复查当前域名，全站测速最多每分钟一次。
@@ -241,26 +263,6 @@ class HostManager extends ChangeNotifier {
     final HostProbeRecord? selected = _probeForHost(currentHost);
     return selected != null &&
         (selected.success || selected.statusCode != null);
-  }
-
-  Future<bool> _canReachHost(String host) async {
-    try {
-      await NetworkClient.head(
-        _client,
-        Uri.https(host, '/'),
-        headers: {'User-Agent': _userAgent, 'Cache-Control': 'no-cache'},
-        timeout: probeTimeout,
-      );
-      // 包括拒绝 HEAD 的 405 及服务端错误：收到响应即可确认网络可达。
-      return true;
-    } catch (error) {
-      if (error is TimeoutException ||
-          error is IOException ||
-          error is http.ClientException) {
-        return false;
-      }
-      rethrow;
-    }
   }
 
   Future<void> refreshProbes({bool force = false}) async {

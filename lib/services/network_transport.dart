@@ -266,9 +266,8 @@ class NetworkTransportManager extends ChangeNotifier {
     _hostProtocols.clear();
     _failedProtocols.clear();
     _dnsResolver.clearCache();
-    final SystemProxyConfig config = await _systemProxyResolver.resolve(
-      forceRefresh: true,
-    );
+    _systemProxyResolver.invalidate();
+    final SystemProxyConfig config = await _systemProxyResolver.resolve();
     notifyListeners();
     return config;
   }
@@ -308,15 +307,6 @@ class NetworkTransportManager extends ChangeNotifier {
           proxyUrl: proxyUrl,
           abortTrigger: abortTrigger,
         );
-      case NetworkConnectionMode.systemProxy:
-        final SystemProxyConfig sysProxy = await _systemProxyResolver.resolve();
-        final String? proxyUrl = sysProxy.proxyForUri(prepared.url);
-        return _sendSingleManagedAttempt(
-          request: prepared,
-          protocol: TransportProtocol.tcp,
-          proxyUrl: proxyUrl,
-          abortTrigger: abortTrigger,
-        );
       case NetworkConnectionMode.quicOnly:
         return _sendSingleManagedAttempt(
           request: prepared,
@@ -331,10 +321,14 @@ class NetworkTransportManager extends ChangeNotifier {
           proxyUrl: null,
           abortTrigger: abortTrigger,
         );
+      case NetworkConnectionMode.systemProxy:
       case NetworkConnectionMode.auto:
-        final SystemProxyConfig sysProxy = await _systemProxyResolver.resolve();
+        final SystemProxyConfig sysProxy = await _systemProxyResolver.resolve(
+          target: prepared.url,
+        );
         final String? proxyUrl = sysProxy.proxyForUri(prepared.url);
-        if (proxyUrl != null) {
+        if (proxyUrl != null ||
+            prefs.mode == NetworkConnectionMode.systemProxy) {
           return _sendSingleManagedAttempt(
             request: prepared,
             protocol: TransportProtocol.tcp,
@@ -1143,7 +1137,9 @@ class NetworkTransportManager extends ChangeNotifier {
       }
     } else if (_preferences.mode == NetworkConnectionMode.auto ||
         _preferences.mode == NetworkConnectionMode.systemProxy) {
-      final SystemProxyConfig sysProxy = await _systemProxyResolver.resolve();
+      final SystemProxyConfig sysProxy = await _systemProxyResolver.resolve(
+        target: dohUri,
+      );
       proxyUrl = sysProxy.proxyForUri(dohUri);
     }
 
@@ -1241,7 +1237,7 @@ class NetworkTransportManager extends ChangeNotifier {
       final String scheme = proxyUri?.scheme.toLowerCase() ?? '';
       if (proxyUri == null || scheme != 'http' || proxyUri.host.isEmpty) {
         throw http.ClientException(
-          '当前兼容传输层不支持代理协议 ${scheme.isEmpty ? proxyUrl : scheme}，已阻止降级明文或静默直连。',
+          '当前兼容传输层不支持代理协议 ${scheme.isEmpty ? '未知' : scheme}，已阻止降级明文或静默直连。',
           requestUrl,
         );
       }

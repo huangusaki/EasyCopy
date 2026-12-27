@@ -27,13 +27,17 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       final (previousIndexedEntries, inDatabase) = await _readIndexRows(
         storageKey,
       );
+      final iosDefault =
+          storageKey == DownloadStorageService.iosDefaultStorageKey;
       // The old SAF key omitted the selected relative root. Use it only for
       // metadata after scanning the actual root, never as an authoritative list.
       final String legacyKey = _storageService.legacyStorageKeyForState(
         storageState,
       );
       final List<Map<String, Object?>>? legacyEntries =
-          previousIndexedEntries == null && legacyKey != storageKey
+          !iosDefault &&
+              previousIndexedEntries == null &&
+              legacyKey != storageKey
           ? (await _readIndexRows(legacyKey)).$1
           : null;
       final List<Map<String, Object?>>? indexedEntries = forceRescan
@@ -78,12 +82,19 @@ extension ComicCacheLibraryOps on ComicDownloadService {
                 .toList(growable: false) ??
             const <CachedComicLibraryEntry>[],
       );
+      final migratedKeys = iosDefault && comics.isNotEmpty
+          ? await _mergeIosIndexes(storageState, comics)
+          : const <String>[];
       await _writeCachedLibraryIndex(
         storageKey,
         comics,
         locators: _locatorsFromLibrary(storageKey, comics),
         replaceLocators: true,
+        migratedStorageKeys: migratedKeys,
       );
+      for (final oldKey in migratedKeys) {
+        await _cachedLibraryIndexStore.clear(oldKey);
+      }
       DebugTrace.log('cached_library.rebuilt', <String, Object?>{
         'storageKey': storageKey,
         'forceRescan': forceRescan,
@@ -103,6 +114,76 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       });
       rethrow;
     }
+  }
+
+  // Only the scanned manifests decide which chapters exist. A prior container
+  // can supply missing details, but only a fully matched index can be retired.
+  Future<List<String>> _mergeIosIndexes(
+    DownloadStorageState state,
+    List<CachedComicLibraryEntry> comics,
+  ) async {
+    final (files, sqlKeys) = await (
+      _cachedLibraryIndexStore.readLegacyIndexes(),
+      _cachedChapterLocatorStore.libraryKeysNewestFirst(),
+    ).wait;
+    final oldKeys = {...sqlKeys, ...files.keys};
+    final current = {
+      'file:${state.comparablePath}',
+      _storageService.legacyStorageKeyForState(state),
+    };
+    final iosPath = RegExp(
+      r'^file:.*/Containers/Data/Application/[^/]+/Documents/EasyCopyDownloads$',
+    );
+    final candidates = {
+      ...current.intersection(oldKeys),
+      ...oldKeys.where(iosPath.hasMatch),
+    };
+    if (candidates.isEmpty) return const [];
+
+    (bool, String) catalogKey(CachedComicLibraryEntry comic) {
+      final href = _cachedCatalogHref(comic);
+      return (isLocalComic(href), UriKeys.catalogPath(href));
+    }
+
+    (String, String) chapterKey(CachedChapterEntry chapter) => (
+      chapter.directoryPath,
+      _pathKeyForUri(
+        chapter.chapterHref.isEmpty ? chapter.sourceUri : chapter.chapterHref,
+      ),
+    );
+    final byCatalog = {
+      for (final (i, comic) in comics.indexed)
+        catalogKey(comic): (i, comic.chapters.map(chapterKey).toSet()),
+    };
+    final migrated = <String>[];
+    for (final key in candidates) {
+      final rows = [
+        ...?await _cachedChapterLocatorStore.readLibrary(key),
+        ...?files[key],
+      ];
+      var complete = rows.isNotEmpty;
+      for (final row in rows) {
+        final old = CachedComicLibraryEntry.fromJson(row);
+        final currentComic = byCatalog[catalogKey(old)];
+        if (currentComic == null || old.chapters.isEmpty) {
+          complete = false;
+          continue;
+        }
+        final (i, chapters) = currentComic;
+        final matches = old.chapters
+            .map(chapterKey)
+            .where(chapters.contains)
+            .length;
+        if (matches != old.chapters.length) complete = false;
+        if (matches > 0 &&
+            (comics[i].detailSnapshot?.isEmpty ?? true) &&
+            old.detailSnapshot?.isEmpty == false) {
+          comics[i] = comics[i].copyWith(detailSnapshot: old.detailSnapshot);
+        }
+      }
+      if (complete) migrated.add(key);
+    }
+    return migrated;
   }
 
   Future<List<Map<String, Object?>>> _loadLibraryManifests(
@@ -449,6 +530,7 @@ extension ComicCacheLibraryOps on ComicDownloadService {
     Iterable<CachedChapterLocator> locators = const [],
     bool replaceLocators = false,
     Iterable<String> removedLocatorPaths = const [],
+    Iterable<String> migratedStorageKeys = const [],
   }) async {
     // Preserve ordering separately so moving a newly downloaded comic to the
     // front never serializes the other comics and their chapters.
@@ -490,6 +572,7 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       locators: locators,
       replaceLocators: replaceLocators,
       removedLocatorPaths: removedLocatorPaths,
+      migratedStorageKeys: migratedStorageKeys,
     );
     _rememberLibrary(storageKey, comics, inDatabase: true);
   }

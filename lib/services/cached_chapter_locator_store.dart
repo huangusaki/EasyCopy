@@ -252,6 +252,17 @@ class CachedChapterLocatorStore {
     await batch.commit(noResult: true);
   }
 
+  Future<List<String>> libraryKeysNewestFirst() async {
+    await ensureInitialized();
+    // writeLibrary replaces the root row whenever its index changes.
+    final rows = await _database!.query(
+      'library_roots',
+      columns: ['storage_key'],
+      orderBy: 'rowid DESC',
+    );
+    return [for (final row in rows) row['storage_key'] as String];
+  }
+
   Future<List<Map<String, Object?>>?> readLibrary(String key) async {
     await ensureInitialized();
     return _database!.transaction((tx) async {
@@ -288,6 +299,7 @@ class CachedChapterLocatorStore {
     Iterable<CachedChapterLocator> locators = const [],
     bool replaceLocators = false,
     Iterable<String> removedLocatorPaths = const [],
+    Iterable<String> migratedStorageKeys = const [],
   }) async {
     await ensureInitialized();
     final batch = _database!.batch();
@@ -317,6 +329,11 @@ class CachedChapterLocatorStore {
       'storage_key': key,
       'ordered_keys': jsonEncode(order),
     }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
+    for (final oldKey in migratedStorageKeys) {
+      for (final table in [_tableName, 'library_comics', 'library_roots']) {
+        batch.delete(table, where: 'storage_key=?', whereArgs: [oldKey]);
+      }
+    }
     await batch.commit(noResult: true);
   }
 

@@ -230,7 +230,10 @@ extension _AppScreenHostActions on _AppScreenState {
       }
     }
     _setStateIfMounted();
-    _showNotice(offline ? '已切换到无网络模式' : '网络已恢复');
+    final reason = _reachability.offlineReason;
+    if (reason == null || !usesSite || _page != null) {
+      _showNotice(reason ?? (offline ? '已切换到无网络模式' : '网络已恢复'));
+    }
     if (reload) {
       unawaited(_reloadCurrentRoute(bypassCache: !offline));
     } else if (!offline && _isReaderMode) {
@@ -382,7 +385,9 @@ extension _AppScreenHostActions on _AppScreenState {
   }
 
   bool _isNonRetryableClientError(Object error) {
-    if (error is HandshakeException || error is RequestAbortedException) {
+    if (error is HandshakeException ||
+        error is RequestAbortedException ||
+        error is SystemProxyConfigurationException) {
       return true;
     }
     if (error is RhttpWrappedClientException) {
@@ -399,38 +404,6 @@ extension _AppScreenHostActions on _AppScreenState {
     return false;
   }
 
-  /// 仅覆盖 WebView 主框架以字符串形式抛出的底层网络/连接错误。
-  bool _hasTransientNetworkErrorKeyword(String message) {
-    final String normalized = message.trim().toLowerCase();
-    const List<String> keywords = <String>[
-      'err_connection_reset',
-      'err_connection_closed',
-      'err_connection_aborted',
-      'err_connection_refused',
-      'err_connection_timed_out',
-      'err_timed_out',
-      'err_name_not_resolved',
-      'err_address_unreachable',
-      'err_internet_disconnected',
-      'err_network_changed',
-      'err_proxy_connection_failed',
-      'connection reset',
-      'connection closed',
-      'connection aborted',
-      'connection refused',
-      'connection timed out',
-      'network is unreachable',
-      'software caused connection abort',
-      'failed to connect',
-      'timed out',
-      'unexpected eof',
-      'broken pipe',
-      'dns error',
-      'failed to lookup address',
-    ];
-    return keywords.any(normalized.contains);
-  }
-
   /// 区分临时性传输/网关错误与永久性错误（如 403/404/429、证书错误、代理配置错误）。
   bool _isTransientNetworkError(Object error) {
     if (_isNonRetryableClientError(error)) {
@@ -439,11 +412,45 @@ extension _AppScreenHostActions on _AppScreenState {
     if (error is SiteHtmlPageLoadException) {
       return error.isTransient;
     }
+    if (error is WebKitWebResourceError) {
+      // iOS 的描述会随系统语言变化。仅重试超时、解析失败、无法连接、断线及离线。
+      return error.domain == 'NSURLErrorDomain' &&
+          const {
+            -1001,
+            -1003,
+            -1004,
+            -1005,
+            -1006,
+            -1009,
+          }.contains(error.errorCode);
+    }
+    if (error is WebResourceError) {
+      return switch (error.errorType) {
+        WebResourceErrorType.connect ||
+        WebResourceErrorType.hostLookup ||
+        WebResourceErrorType.io ||
+        WebResourceErrorType.timeout => true,
+        // Chromium 部分网络错误没有对应的 Android 分类。
+        WebResourceErrorType.unknown || null => const {
+          'ERR_CONNECTION_RESET',
+          'ERR_CONNECTION_CLOSED',
+          'ERR_CONNECTION_ABORTED',
+          'ERR_CONNECTION_REFUSED',
+          'ERR_CONNECTION_TIMED_OUT',
+          'ERR_TIMED_OUT',
+          'ERR_NAME_NOT_RESOLVED',
+          'ERR_ADDRESS_UNREACHABLE',
+          'ERR_INTERNET_DISCONNECTED',
+          'ERR_NETWORK_CHANGED',
+          'ERR_PROXY_CONNECTION_FAILED',
+        }.any(error.description.toUpperCase().contains),
+        _ => false,
+      };
+    }
     return error is TimeoutException ||
         error is SocketException ||
         error is HttpException ||
-        error is ClientException ||
-        (error is String && _hasTransientNetworkErrorKeyword(error));
+        error is ClientException;
   }
 
   Future<void> _syncHostCookies() async {

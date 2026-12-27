@@ -34,7 +34,7 @@ class StandardBottomInset extends StatelessWidget {
         final double inset = visible && !keyboardVisible
             ? MobileFloatingNavBar.bottomOverlayExtent(
                 systemBottom,
-                isTablet: usesAndroidTabletLayout(context),
+                isTablet: usesTabletLayout(context),
               )
             : systemBottom;
         return AnimatedContainer(

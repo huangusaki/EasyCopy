@@ -38,7 +38,8 @@ class ReaderPlatformBridge {
   bool get _isDesktop => PlatformCapabilities.isDesktop;
 
   bool get supportsOrientationLock =>
-      !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+      !kIsWeb &&
+      (Platform.isAndroid || (Platform.isIOS && !PlatformCapabilities.isIPad));
 
   bool get _isRunningInTest =>
       !kIsWeb && Platform.environment.containsKey('FLUTTER_TEST');

@@ -12,10 +12,39 @@ abstract class KeyValueStore {
 class SecureStorageException implements Exception {
   const SecureStorageException(this.cause);
 
+  /// iOS Keychain `errSecInteractionNotAllowed`: 锁屏期间钥匙串不可交互。
+  static const int darwinInteractionNotAllowed = -25308;
+
+  /// iOS Keychain `errSecMissingEntitlement`: 应用签名缺少钥匙串权限。
+  static const int darwinMissingEntitlement = -34018;
+
   final PlatformException cause;
 
+  /// 解析 flutter_secure_storage_darwin 返回的 OSStatus 错误码。
+  int? get darwinStatusCode {
+    final Object? details = cause.details;
+    if (details is int) return details;
+    if (details is num) return details.toInt();
+    if (details is String) {
+      final int? parsed = int.tryParse(details.trim());
+      if (parsed != null) return parsed;
+    }
+    return int.tryParse(cause.code.trim());
+  }
+
+  bool get isInteractionNotAllowed =>
+      darwinStatusCode == darwinInteractionNotAllowed;
+
+  bool get isMissingEntitlement =>
+      darwinStatusCode == darwinMissingEntitlement;
+
   @override
-  String toString() => '登录信息暂时不可用，请重试。';
+  String toString() {
+    if (isMissingEntitlement) {
+      return '无法访问登录凭据，请检查应用签名后重试。';
+    }
+    return '登录信息暂时不可用，请重试。';
+  }
 }
 
 class SecureKeyValueStore implements KeyValueStore {

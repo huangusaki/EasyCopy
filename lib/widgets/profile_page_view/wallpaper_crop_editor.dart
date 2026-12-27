@@ -274,10 +274,11 @@ class _WallpaperCropEditorPageState extends State<WallpaperCropEditorPage> {
                     ),
                   ),
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+                SafeArea(
+                  top: false,
+                  minimum: const EdgeInsets.fromLTRB(20, 0, 20, 24),
                   child: Text(
-                    '拖动选区移动位置，拖动四角调整大小。显示时该区域会以填充方式适配屏幕。',
+                    '拖动选区移动，拖动四角调整大小。',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.7),

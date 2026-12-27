@@ -106,7 +106,7 @@ class ReaderController extends ChangeNotifier {
   final GlobalKey viewportKey = GlobalKey();
   final Map<int, ScrollController> _pagedScrollControllers =
       <int, ScrollController>{};
-  final Map<int, double> _detachedPageOffsets = {};
+  final Map<int, ({double offset, double fraction})> _pagedPositions = {};
   final Map<int, GlobalKey> _imageItemKeys = <int, GlobalKey>{};
   final Map<String, double> _imageAspectRatios = <String, double>{};
   List<BookSpread> _bookPages = const <BookSpread>[BookSpread(0, 0)];
@@ -132,10 +132,14 @@ class ReaderController extends ChangeNotifier {
   ReaderPosition? _lastScheduledProgressPosition;
   ReaderPreferences? _lastObservedPreferences;
   bool _visibleIndexUpdateQueued = false;
-  bool _wide = false;
+  Size _viewportSize = Size.zero;
+  double _fitWidth = 0;
   DeferredViewportTicket? _positionTicket;
   Future<void>? _chapterVisit;
   ({bool waitingForImage, VoidCallback? realign})? _scrollRestore;
+  ReaderScrollAnchor? _viewportAnchor;
+  bool _viewportResizePending = false;
+  bool _applyingViewportAnchor = false;
 
   bool _isSettingsOpen = false;
   bool _isChapterControlsVisible = false;
@@ -145,7 +149,8 @@ class ReaderController extends ChangeNotifier {
 
   ReaderPreferences get preferences => preferencesController.readerPreferences;
 
-  bool _usesBook(ReaderPreferences prefs) => prefs.bookMode && _wide;
+  bool _usesBook(ReaderPreferences prefs) =>
+      prefs.bookMode && _viewportSize.width > _viewportSize.height;
 
   bool get isBook => _usesBook(preferences);
 
@@ -156,21 +161,44 @@ class ReaderController extends ChangeNotifier {
 
   bool get _emptyViewport => viewportKey.currentContext?.size?.isEmpty == true;
 
-  void setViewport(Size size) {
-    if (size.isEmpty) return;
-    final bool wide = size.width > size.height;
-    if (_wide == wide) return;
+  void setViewport(Size size, {required double fitWidth}) {
+    if (size.isEmpty || size == _viewportSize) return;
+    _fitWidth = fitWidth;
     final ReaderPageData? page = _page;
-    if (!preferences.bookMode || page == null || _loadingPosition) {
-      _wide = wide;
+    final bool changingBook =
+        isBook != (preferences.bookMode && size.width > size.height);
+    if (page == null || _loadingPosition) {
+      _viewportSize = size;
       if (page != null && isBook) _updateBookPages();
       return;
     }
+    if (!changingBook) {
+      _viewportSize = size;
+      if (isPaged || !scrollController.hasClients) return;
+      // 图片解码前也要把目标图移回视口，不能从占位图重新采样。
+      if (_viewportAnchor == null && scrollController.offset <= 0) return;
+      final anchor = _viewportAnchor ??= _imageAtCenter();
+      if (anchor == null) return;
+      _viewportResizePending = true;
+      final ticket = restoreCoordinator.beginRequest();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _jumpToImageIndex(
+          page.uri,
+          anchor.index,
+          attempts: 10,
+          ticket: ticket,
+          alignment: 0.5,
+          imageFraction: anchor.fraction,
+        );
+      });
+      return;
+    }
+    _clearViewportAnchor();
     final ReaderRestoreTarget? target = captureCurrentRestoreTarget(
       page,
       preferences: preferences,
     );
-    _wide = wide;
+    _viewportSize = size;
     final DeferredViewportTicket ticket = restoreCoordinator.beginRequest();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!_isActiveRestore(ticket, pageUri: page.uri)) return;
@@ -181,6 +209,11 @@ class ReaderController extends ChangeNotifier {
         preferredRestoreTarget: target,
       );
     });
+  }
+
+  void _clearViewportAnchor() {
+    _viewportAnchor = null;
+    _viewportResizePending = false;
   }
 
   int get currentPageIndex => _currentPageIndex;
@@ -282,14 +315,11 @@ class ReaderController extends ChangeNotifier {
     return _pagedScrollControllers.putIfAbsent(pageIndex, () {
       late final ScrollController controller;
       controller = ScrollController(
-        initialScrollOffset: _detachedPageOffsets.remove(pageIndex) ?? 0,
+        initialScrollOffset: _pagedPositions[pageIndex]?.offset ?? 0,
         keepScrollOffset: false,
-        onDetach: (position) {
+        onDetach: (_) {
           if (!identical(_pagedScrollControllers[pageIndex], controller)) {
             return;
-          }
-          if (position.hasPixels) {
-            _detachedPageOffsets[pageIndex] = position.pixels;
           }
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (identical(_pagedScrollControllers[pageIndex], controller) &&
@@ -308,9 +338,7 @@ class ReaderController extends ChangeNotifier {
   double _pagedOffsetFor(int pageIndex) {
     final controller = _pagedScrollControllers[pageIndex];
     if (controller != null && controller.hasClients) return controller.offset;
-    return _detachedPageOffsets[pageIndex] ??
-        controller?.initialScrollOffset ??
-        0;
+    return _pagedPositions[pageIndex]?.offset ?? 0;
   }
 
   GlobalKey imageItemKeyFor(int index) {
@@ -469,6 +497,7 @@ class ReaderController extends ChangeNotifier {
 
   void noteUserInteraction() {
     _scrollRestore = null;
+    _clearViewportAnchor();
     restoreCoordinator.noteUserInteraction();
   }
 
@@ -508,6 +537,7 @@ class ReaderController extends ChangeNotifier {
   }
 
   Future<void> _scrollViewport(int direction, Duration duration) async {
+    _clearViewportAnchor();
     if (!scrollController.hasClients) return;
     final ScrollPosition position = scrollController.position;
     final double delta = position.viewportDimension * direction;
@@ -576,6 +606,7 @@ class ReaderController extends ChangeNotifier {
     required double estimatedScrollOffset,
   }) {
     if (isZoomGestureLocked || page.imageUrls.isEmpty) return;
+    _clearViewportAnchor();
     final int clampedIndex = imageIndex.clamp(0, page.imageUrls.length - 1);
     final DeferredViewportTicket ticket = restoreCoordinator.beginRequest();
 
@@ -651,6 +682,7 @@ class ReaderController extends ChangeNotifier {
     if (changedPage) _chapterVisit = _markChapterVisited(page);
     if (restore) {
       _scrollRestore = null;
+      _clearViewportAnchor();
       _chapterBoundary.reset();
       _resetZoomState();
     }
@@ -661,7 +693,7 @@ class ReaderController extends ChangeNotifier {
       _visibleIndexUpdateQueued = false;
       _isChapterControlsVisible = false;
       _disposePagedScrollControllers();
-      _detachedPageOffsets.clear();
+      _pagedPositions.clear();
       _imageItemKeys.clear();
       _imageAspectRatios.clear();
       _bookTurning = false;
@@ -885,6 +917,9 @@ class ReaderController extends ChangeNotifier {
       imageIndex,
     ).currentContext;
     final imageBox = _imageBox(itemContext);
+    if (imageFraction != null) {
+      _viewportAnchor = (index: imageIndex, fraction: imageFraction);
+    }
     if (itemContext == null || imageBox == null) {
       double? offset = imageOffset?.call(imageIndex);
       if (offset != null && scrollController.hasClients) {
@@ -909,6 +944,7 @@ class ReaderController extends ChangeNotifier {
               box!.localToGlobal(Offset.zero, ancestor: viewport).dy -
               imageOffset!(anchor);
         }
+        _viewportResizePending = imageFraction != null;
         scrollController.jumpTo(
           offset.clamp(0, scrollController.position.maxScrollExtent).toDouble(),
         );
@@ -938,7 +974,13 @@ class ReaderController extends ChangeNotifier {
           imageBox.size.height * imageFraction -
           scroll.viewportDimension / 2;
       final target = (scroll.pixels + delta).clamp(0.0, scroll.maxScrollExtent);
-      if ((target - scroll.pixels).abs() > 0.01) scroll.jumpTo(target);
+      _applyingViewportAnchor = true;
+      try {
+        if ((target - scroll.pixels).abs() > 0.01) scroll.jumpTo(target);
+      } finally {
+        _applyingViewportAnchor = false;
+        _viewportResizePending = false;
+      }
       // 图片异步解码可能改变目标图或前面占位图的高度。
       _scrollRestore = (
         waitingForImage: !_imageAspectRatios.containsKey(
@@ -955,6 +997,7 @@ class ReaderController extends ChangeNotifier {
       );
       return;
     }
+    _viewportResizePending = false;
     Scrollable.ensureVisible(
       itemContext,
       duration: Duration.zero,
@@ -1015,13 +1058,66 @@ class ReaderController extends ChangeNotifier {
       }
       return;
     }
-    final double maxExtent = controller.position.maxScrollExtent;
-    final double targetOffset =
-        offset ??
-        (preferences.openingPosition == ReaderOpeningPosition.center
-            ? maxExtent * 0.5
-            : 0);
-    controller.jumpTo(targetOffset.clamp(0, maxExtent).toDouble());
+    final center =
+        offset == null &&
+        preferences.openingPosition == ReaderOpeningPosition.center;
+    final urls = _page!.imageUrls;
+    if ((center || (offset ?? 0) > 0) &&
+        preferences.pageFit == ReaderPageFit.fitWidth &&
+        pageIndex < urls.length &&
+        !_imageAspectRatios.containsKey(urls[pageIndex])) {
+      // 图高未知时先按图宽记录原视口中心，解码期间旋转也能还原同一段。
+      final centerInWidths = offset == null
+          ? null
+          : (offset + controller.position.viewportDimension / 2) / _fitWidth;
+      _scrollRestore = (
+        waitingForImage: true,
+        realign: () {
+          if (!_imageAspectRatios.containsKey(urls[pageIndex]) ||
+              !controller.hasClients) {
+            return;
+          }
+          _jumpPageOffset(
+            pageUri,
+            pageIndex,
+            offset: centerInWidths == null
+                ? null
+                : centerInWidths * _fitWidth -
+                      controller.position.viewportDimension / 2,
+            attempts: attempts,
+            ticket: ticket,
+          );
+        },
+      );
+      return;
+    }
+    _scrollRestore = null;
+    final maxExtent = controller.position.maxScrollExtent;
+    final target = offset ?? (center ? maxExtent * 0.5 : 0.0);
+    controller.jumpTo(target.clamp(0.0, maxExtent));
+  }
+
+  // 单页长图的内容高度等于可滚动距离加视口高度。尺寸变化和翻回离屏页
+  // 都会触发一次布局通知，始终用上次阅读的图内比例换算新位置。
+  void alignPagedImage(int index) {
+    final saved = _pagedPositions[index];
+    final controller = _pagedScrollControllers[index];
+    if (saved == null || controller == null || !controller.hasClients) return;
+    final position = controller.position;
+    final height = position.viewportDimension;
+    final extent = position.maxScrollExtent;
+    final target = ((extent + height) * saved.fraction - height / 2).clamp(
+      0.0,
+      extent,
+    );
+    _pagedPositions[index] = (offset: target, fraction: saved.fraction);
+    if ((target - position.pixels).abs() < 0.01) return;
+    _applyingViewportAnchor = true;
+    try {
+      controller.jumpTo(target);
+    } finally {
+      _applyingViewportAnchor = false;
+    }
   }
 
   void _disposePagedScrollControllers() {
@@ -1048,7 +1144,10 @@ class ReaderController extends ChangeNotifier {
     if (page == null || !scrollController.hasClients || isPaged) {
       return;
     }
-    _scrollRestore = null;
+    if (!_applyingViewportAnchor) {
+      _scrollRestore = null;
+      if (!_viewportResizePending) _viewportAnchor = null;
+    }
     final double currentOffset = scrollController.offset;
     if (_shouldScheduleScrollProgress(currentOffset)) {
       _lastScheduledProgressPosition = ReaderPosition.scroll(
@@ -1061,6 +1160,8 @@ class ReaderController extends ChangeNotifier {
 
   void handlePageChanged(int index) {
     if (_currentPageIndex == index) return;
+    _scrollRestore = null;
+    _clearViewportAnchor();
     final ReaderPageData? currentPage = _page;
     final int visibleImageIndex =
         currentPage != null && currentPage.imageUrls.isNotEmpty
@@ -1080,9 +1181,23 @@ class ReaderController extends ChangeNotifier {
   }
 
   void _handlePagedInnerScroll(int pageIndex) {
-    if (pageIndex != _currentPageIndex) return;
-    final ScrollController? controller = _pagedScrollControllers[pageIndex];
+    final controller = _pagedScrollControllers[pageIndex];
     if (controller == null || !controller.hasClients) return;
+    final position = controller.position;
+    final height = position.viewportDimension;
+    if (!_applyingViewportAnchor && height > 0) {
+      final offset = position.pixels.clamp(0.0, position.maxScrollExtent);
+      if (offset == 0) {
+        _pagedPositions.remove(pageIndex);
+      } else {
+        _pagedPositions[pageIndex] = (
+          offset: offset,
+          fraction: (offset + height / 2) / (position.maxScrollExtent + height),
+        );
+      }
+    }
+    if (pageIndex != _currentPageIndex) return;
+    if (!_applyingViewportAnchor) _scrollRestore = null;
     if (_shouldSchedulePagedProgress(pageIndex, controller.offset)) {
       _lastScheduledProgressPosition = ReaderPosition.paged(
         pageIndex: pageIndex,

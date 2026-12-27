@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:reader/app_screen.dart';
 import 'package:reader/config/app_config.dart';
 import 'package:reader/models/app_preferences.dart';
@@ -51,6 +52,8 @@ class AppRoot extends StatelessWidget {
         final bool wallpaperActive = wallpaper.isActive;
         return MaterialApp(
           title: AppConfig.appName,
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
           debugShowCheckedModeBanner: false,
           theme: _themeFor(
             controller.preferences,
@@ -88,7 +91,7 @@ class AppRoot extends StatelessWidget {
             body = MediaQuery(
               data: mediaQuery.copyWith(
                 textScaler: mediaQuery.textScaler.clamp(
-                  minScaleFactor: usesAndroidTabletLayout(context) ? 1.12 : 0,
+                  minScaleFactor: usesTabletLayout(context) ? 1.12 : 0,
                   maxScaleFactor: 1.3,
                 ),
               ),

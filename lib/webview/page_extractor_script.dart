@@ -49,9 +49,9 @@ final String _pageExtractionScriptTemplate =
       return '';
     }
   };
-  const attr = (node, name) => cleanText(node?.getAttribute(name));
-  const text = (node) => cleanText(node?.textContent);
-  const queryText = (root, selector) => text(root?.querySelector(selector));
+  const attr = (node, name) => cleanText(node && node.getAttribute(name));
+  const text = (node) => cleanText(node && node.textContent);
+  const queryText = (root, selector) => text(root && root.querySelector(selector));
   const imageUrl = (node) => {
     if (!node) {
       return '';
@@ -430,7 +430,7 @@ final String _pageExtractionScriptTemplate =
 
     return uniqueBy(
       groups,
-      (group) => `${group.label}::${group.chapters[0]?.href || ''}`,
+      (group) => `${group.label}::${(group.chapters[0] || {}).href || ''}`,
     );
   };
   const detectPageType = () => {
@@ -518,7 +518,7 @@ final String _pageExtractionScriptTemplate =
   const buildDiscoverPayload = () => {
     const items = collectComicCards(document, discoverComicSelector);
     const pager = document.querySelector('.page-all');
-    const totals = pager?.querySelectorAll('.page-total');
+    const totals = pager ? pager.querySelectorAll('.page-total') : [];
 
     return {
       type: 'discover',
@@ -529,12 +529,12 @@ final String _pageExtractionScriptTemplate =
       pager: {
         currentLabel: queryText(pager, '.page-all-item.active a'),
         totalLabel:
-          totals?.length ? text(totals[totals.length - 1]) : '',
+          totals.length ? text(totals[totals.length - 1]) : '',
         prevHref: linkUrl(
-          pager?.querySelector('.prev a') || pager?.querySelector('.prev-all a'),
+          pager && (pager.querySelector('.prev a') || pager.querySelector('.prev-all a')),
         ),
         nextHref: linkUrl(
-          pager?.querySelector('.next a') || pager?.querySelector('.next-all a'),
+          pager && (pager.querySelector('.next a') || pager.querySelector('.next-all a')),
         ),
       },
     };
@@ -649,7 +649,9 @@ final String _pageExtractionScriptTemplate =
       if (typeof globalValue === 'string' && cleanText(globalValue)) {
         return cleanText(globalValue);
       }
-      allScriptText ??= Array.from(document.scripts).map((script) => script.textContent || '').join('\n');
+      if (allScriptText === undefined) {
+        allScriptText = Array.from(document.scripts).map((script) => script.textContent || '').join('\n');
+      }
       return extractAssignedString(allScriptText, name);
     };
     const contentKey = scriptStringValue('contentKey');

@@ -183,7 +183,6 @@ class AppScreenServices {
     }
 
     return ReaderDownloadTaskRunner(
-      session: session,
       downloadService: downloadService,
       pageResolver: ReaderPageDownloadResolver(
         loadFromStorageCache: (Uri uri) => downloadService.loadCachedReaderPage(

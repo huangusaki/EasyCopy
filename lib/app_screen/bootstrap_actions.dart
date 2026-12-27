@@ -1,6 +1,21 @@
 part of '../app_screen.dart';
 
 extension _AppScreenBootstrapActions on _AppScreenState {
+  Future<void> _restoreSessionAfterUnlock() async {
+    if (!await _services.session.retryPendingRestore() || !mounted) return;
+    await _syncHostCookies();
+    if (!mounted) return;
+    _setStateIfMounted();
+    if (!_shell.bootstrapReady) return;
+    final bool shouldReloadDetail =
+        !_reachability.isOffline &&
+        AppConfig.isDetailCatalogUri(_currentUri) &&
+        !isLocalComic(_currentUri.toString());
+    if (isProfileUri(_currentUri) || shouldReloadDetail) {
+      await _reloadCurrentRoute(bypassCache: true);
+    }
+  }
+
   void _handlePreferencesChanged() {
     ChineseConverter.instance.setMode(
       _preferencesController.chineseConversionMode,

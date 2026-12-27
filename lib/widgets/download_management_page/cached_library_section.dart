@@ -4,7 +4,7 @@ class _CachedLibrarySection extends StatefulWidget {
   const _CachedLibrarySection({
     required this.comics,
     required this.isLoading,
-    required this.failed,
+    required this.errorMessage,
     required this.canExport,
     required this.onOpenCachedComic,
     required this.onDeleteCachedComic,
@@ -13,7 +13,7 @@ class _CachedLibrarySection extends StatefulWidget {
 
   final List<CachedComicLibraryEntry> comics;
   final bool isLoading;
-  final bool failed;
+  final String? errorMessage;
   final bool canExport;
   final ValueChanged<CachedComicLibraryEntry> onOpenCachedComic;
   final ValueChanged<CachedComicLibraryEntry> onDeleteCachedComic;
@@ -35,7 +35,7 @@ class _CachedLibrarySectionState extends State<_CachedLibrarySection> {
         title: '已缓存',
         child: widget.isLoading
             ? const Center(child: CircularProgressIndicator())
-            : Text(widget.failed ? '读取缓存失败，请重新扫描' : '还没有已缓存漫画。'),
+            : Text(widget.errorMessage ?? '还没有已缓存漫画。'),
       );
     }
     final bool canCollapse = comics.length > _collapsedLimit;
@@ -57,10 +57,10 @@ class _CachedLibrarySectionState extends State<_CachedLibrarySection> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: <Widget>[
-          if (widget.failed)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text('读取缓存失败，请重新扫描'),
+          if (widget.errorMessage case final message?)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 12),
+              child: Text(message),
             ),
           ...visibleComics.map((CachedComicLibraryEntry entry) {
             return Padding(

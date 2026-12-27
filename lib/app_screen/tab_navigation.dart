@@ -299,12 +299,31 @@ extension _AppScreenTabNavigation on _AppScreenState {
     if ((token ?? '').isEmpty) {
       return;
     }
-    await _services.session.saveToken(token!, cookies: result.cookies);
     try {
-      await _services.siteApiClient.loadUserInfo(forLogin: true);
+      if (result.webLoginUri case final uri?) {
+        await _services.siteApiClient.acceptWebLogin(uri, result.cookies);
+      } else {
+        await _services.session.saveToken(token!, cookies: result.cookies);
+        try {
+          await _services.siteApiClient.loadUserInfo(forLogin: true);
+        } catch (_) {
+          // 原生登录已获站点确认，暂时无法查询用户信息时保留登录态。
+        }
+      }
+    } on SecureStorageException catch (error) {
+      if (mounted) {
+        _showNotice(
+          error.isMissingEntitlement
+              ? '无法保存登录信息，当前应用签名缺少钥匙串权限，请检查应用签名后重试。'
+              : '无法保存登录信息，请解锁设备后重试。',
+        );
+      }
+      return;
     } catch (_) {
-      // 用户信息绑定失败不影响登录态。
+      if (mounted) _showNotice('无法确认登录状态，请重试。');
+      return;
     }
+    if (!mounted || !_sessionController.accepts(sessionGeneration)) return;
     await _syncHostCookies();
     await _loadUri(
       AppConfig.profileUri,

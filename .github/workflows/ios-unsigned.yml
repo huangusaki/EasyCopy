@@ -78,6 +78,7 @@ jobs:
             --no-pub \
             "$RUNNER_TEMP/easycopy-ios"
           cp -R "$RUNNER_TEMP/easycopy-ios/ios" ios
+          cp platform/ios/AppDelegate.swift ios/Runner/AppDelegate.swift
 
       - name: Configure app identity and icons
         run: |
@@ -92,6 +93,8 @@ jobs:
               info = plistlib.load(file)
           info["CFBundleDisplayName"] = "EasyCopy"
           info["CFBundleName"] = "EasyCopy"
+          info["CFBundleLocalizations"] = ["zh-Hans", "en"]
+          info["NSLocalNetworkUsageDescription"] = "连接你设置的局域网代理或 DNS 服务器"
           info["NSPhotoLibraryUsageDescription"] = "选择图片作为应用壁纸"
           with info_path.open("wb") as file:
               plistlib.dump(info, file, sort_keys=False)

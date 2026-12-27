@@ -54,8 +54,8 @@ extension _AppScreenArchiveActions on _AppScreenState {
     } catch (error) {
       if (mounted) _showNotice('导入失败：${formatDownloadError(error)}');
     } finally {
-      await picked?.dispose();
       _archiveDialogOpen = false;
+      await picked?.dispose();
     }
   }
 
@@ -65,7 +65,11 @@ extension _AppScreenArchiveActions on _AppScreenState {
     Directory? temporary;
     try {
       temporary = await Directory.systemTemp.createTemp('easycopy-archive-');
-      final String outputPath = '${temporary.path}/comic.zip';
+      final name = _services.downloadService.comicDirectoryPath(
+        comic.comicTitle,
+      );
+      final outputName = Platform.isIOS ? name : 'comic';
+      final String outputPath = '${temporary.path}/$outputName.zip';
       if (!mounted) return;
       await runComicArchiveOperation(
         context,
@@ -81,9 +85,6 @@ extension _AppScreenArchiveActions on _AppScreenState {
             ),
       );
       if (!mounted) return;
-      final String name = _services.downloadService.comicDirectoryPath(
-        comic.comicTitle,
-      );
       if (await ComicArchiveFiles.save(outputPath, '$name.zip') && mounted) {
         _showNotice('导出完成');
       }
@@ -92,8 +93,8 @@ extension _AppScreenArchiveActions on _AppScreenState {
     } catch (error) {
       if (mounted) _showNotice('导出失败：${formatDownloadError(error)}');
     } finally {
-      await temporary?.delete(recursive: true);
       _archiveDialogOpen = false;
+      await ComicArchiveFiles.deleteTemporary(temporary);
     }
   }
 }

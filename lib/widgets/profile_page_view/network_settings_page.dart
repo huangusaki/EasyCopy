@@ -268,6 +268,11 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
     if (_preferences.mode == NetworkConnectionMode.customProxy) {
       return _preferences.hasValidCustomProxy ? '自定义代理 (TCP)' : '等待配置代理';
     }
+    if ((_preferences.mode == NetworkConnectionMode.systemProxy ||
+            _preferences.mode == NetworkConnectionMode.auto) &&
+        transport.lastKnownSystemProxy.error != null) {
+      return '系统代理不可用';
+    }
     if (_preferences.mode == NetworkConnectionMode.systemProxy) {
       return transport.lastKnownSystemProxy.hasProxy
           ? '系统代理 (TCP)'
@@ -348,12 +353,9 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
           listenable: Listenable.merge(listenables),
           builder: (BuildContext context, Widget? _) {
             final String currentHost = widget.hostManager?.currentHost ?? '';
-            final String? rawSysProxy =
-                transport.lastKnownSystemProxy.primaryDisplayUrl;
-            final String sysProxyLabel = rawSysProxy == null
-                ? '未检测到'
-                : NetworkPreferences.stripProxyCredentials(rawSysProxy) ??
-                      rawSysProxy;
+            final systemProxy = transport.lastKnownSystemProxy;
+            final sysProxyLabel =
+                systemProxy.primaryDisplayUrl ?? systemProxy.error ?? '未检测到';
             final List<MapEntry<String, List<String>>> overrideEntries =
                 _preferences.hostIpOverrides.entries.toList(growable: false);
 

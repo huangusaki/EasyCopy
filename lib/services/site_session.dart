@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:reader/services/key_value_store.dart';
 import 'package:reader/services/persistence/serial_executor.dart';
 
@@ -49,6 +50,8 @@ class SiteSession {
   final SerialExecutor _writes = SerialExecutor();
 
   Future<void>? _initialization;
+  bool _restorePending = false;
+  bool _hasMissingEntitlementError = false;
   int _generation = 0;
   String? _token;
   String? _userId;
@@ -72,6 +75,10 @@ class SiteSession {
 
   bool get isAuthenticated => (_token ?? '').isNotEmpty;
 
+  bool get isRestorePending => _restorePending;
+
+  bool get hasMissingEntitlementError => _hasMissingEntitlementError;
+
   Map<String, String> get cookies => _cookies;
 
   String? _cookieHeader;
@@ -90,17 +97,28 @@ class SiteSession {
     return 'token:${sha1.convert(utf8.encode(_token!)).toString()}';
   }
 
-  Future<void> saveToken(String token, {Map<String, String>? cookies}) async {
+  Future<void> saveToken(
+    String token, {
+    Map<String, String>? cookies,
+    String? userId,
+  }) async {
     await ensureInitialized();
-    _generation += 1;
-    _userId = null;
-    _token = token;
-    _cookieHeader = null;
-    _cookies = Map.unmodifiable({
-      if (cookies != null) ...cookies,
-      'token': token,
-    });
-    await _persist();
+    final generation = ++_generation;
+    final snapshot = SiteSessionSnapshot(
+      token: token,
+      cookies: {...?cookies, 'token': token},
+      userId: userId,
+    );
+    // 显式登录写入期间，切回前台不能再读出旧账号。
+    final pending = _restorePending;
+    _restorePending = false;
+    try {
+      await _writeSnapshot(snapshot);
+    } catch (_) {
+      if (generation == _generation) _restorePending = pending;
+      rethrow;
+    }
+    if (generation == _generation) _applySnapshot(snapshot);
   }
 
   /// Preserve account identity and reject renewal after an explicit session change.
@@ -132,6 +150,8 @@ class SiteSession {
 
   Future<void> clear() async {
     _generation += 1;
+    _restorePending = false;
+    _hasMissingEntitlementError = false;
     _token = null;
     _userId = null;
     _cookieHeader = null;
@@ -139,8 +159,34 @@ class SiteSession {
     await _writes.run(() => _store.delete(_sessionKey));
   }
 
+  Future<bool> retryPendingRestore() async {
+    if (!_restorePending) return false;
+    _initialization = null;
+    await ensureInitialized();
+    return isAuthenticated;
+  }
+
   Future<void> _initialize() async {
-    final String? rawSnapshot = await _store.read(_sessionKey);
+    final retrying = _restorePending;
+    _restorePending = false;
+    final generation = _generation;
+    final String? rawSnapshot;
+    try {
+      rawSnapshot = await _store.read(_sessionKey);
+    } on SecureStorageException catch (error) {
+      if (defaultTargetPlatform != TargetPlatform.iOS) rethrow;
+      if (error.isMissingEntitlement) {
+        // 签名缺少钥匙串权限属于持续异常，以游客继续且不再切回前台反复自动重试。
+        _hasMissingEntitlementError = generation == _generation;
+        return;
+      }
+      // iOS 锁屏期间钥匙串可能不可读（如 -25308），先以游客继续，不覆盖已有会话。
+      _hasMissingEntitlementError = false;
+      _restorePending = generation == _generation;
+      return;
+    }
+    if (generation != _generation) return;
+    _hasMissingEntitlementError = false;
     if ((rawSnapshot ?? '').isEmpty) {
       return;
     }
@@ -154,21 +200,31 @@ class SiteSession {
           (Object? key, Object? value) => MapEntry(key.toString(), value),
         ),
       );
-      _token = snapshot.token.isEmpty ? null : snapshot.token;
-      _cookies = Map.unmodifiable(snapshot.cookies);
-      _cookieHeader = null;
-      _userId = snapshot.userId;
+      if (retrying) _generation++;
+      _applySnapshot(snapshot);
     } catch (_) {
       // Ignore corrupted session storage.
     }
   }
 
-  Future<void> _persist() async {
-    final SiteSessionSnapshot snapshot = SiteSessionSnapshot(
+  void _applySnapshot(SiteSessionSnapshot snapshot) {
+    _restorePending = false;
+    _hasMissingEntitlementError = false;
+    _token = snapshot.token.isEmpty ? null : snapshot.token;
+    _cookies = Map.unmodifiable(snapshot.cookies);
+    _cookieHeader = null;
+    _userId = snapshot.userId;
+  }
+
+  Future<void> _persist() => _writeSnapshot(
+    SiteSessionSnapshot(
       token: _token ?? '',
       cookies: _cookies,
       userId: _userId,
-    );
+    ),
+  );
+
+  Future<void> _writeSnapshot(SiteSessionSnapshot snapshot) async {
     final String encoded = jsonEncode(snapshot.toJson());
     await _writes.run(() => _store.write(_sessionKey, encoded));
   }

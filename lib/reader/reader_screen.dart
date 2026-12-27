@@ -91,10 +91,12 @@ class ReaderScreen extends StatefulWidget {
 
 class ReaderScreenState extends State<ReaderScreen> {
   late final ReaderController _controller;
+  final FocusNode commentFocus = FocusNode();
   final ScrollController _settingsSheetScrollController = ScrollController();
   GlobalKey<ReaderBookState> _bookKey = GlobalKey<ReaderBookState>();
   double _instantPageDragDx = 0;
   int _networkImageRevision = 0;
+  bool _userScrolling = false;
 
   ReaderController get controller => _controller;
 
@@ -135,7 +137,14 @@ class ReaderScreenState extends State<ReaderScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    _controller.setViewport(MediaQuery.sizeOf(context));
+    final size = MediaQuery.sizeOf(context);
+    _controller.setViewport(
+      size,
+      fitWidth: math.min(
+        size.width,
+        wideReaderMaxWidth(context, ReaderPageFit.fitWidth),
+      ),
+    );
   }
 
   @override
@@ -163,6 +172,7 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   @override
   void dispose() {
+    commentFocus.dispose();
     _settingsSheetScrollController.dispose();
     _controller.dispose();
     super.dispose();
@@ -249,14 +259,14 @@ class ReaderScreenState extends State<ReaderScreen> {
   Widget _buildReaderOverlay(BuildContext context, ReaderPageData page) {
     final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
     final ReaderPreferences preferences = _controller.preferences;
-    final double topOffset = preferences.fullscreen ? 2 : viewPadding.top + 6;
+    final double topOffset = viewPadding.top + (preferences.fullscreen ? 2 : 6);
     return IgnorePointer(
       child: Stack(
         children: <Widget>[
           if (_controller.platformBridge.isAndroidSupported &&
               preferences.showBattery)
             Positioned(
-              left: 8,
+              left: viewPadding.left + 8,
               top: topOffset,
               child: ValueListenableBuilder<int?>(
                 valueListenable: _controller.batteryLevel,
@@ -269,7 +279,7 @@ class ReaderScreenState extends State<ReaderScreen> {
             ),
           if (preferences.showClock)
             Positioned(
-              right: 8,
+              right: viewPadding.right + 8,
               top: topOffset,
               child: const _ReaderClockLabel(),
             ),
@@ -403,6 +413,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       imageIndex: clampedIndex,
       estimatedScrollOffset: estimatedOffset,
     );
+    _controller.restartAutoTurnAfterScroll();
   }
 
   ({double top, double gap, BoxConstraints bounds, double? fixedHeight})
@@ -457,8 +468,8 @@ class ReaderScreenState extends State<ReaderScreen> {
     final double bottomPadding =
         (viewPadding.bottom > 0 ? viewPadding.bottom : 0) + 12;
     return Positioned(
-      left: horizontalPadding,
-      right: horizontalPadding,
+      left: viewPadding.left + horizontalPadding,
+      right: viewPadding.right + horizontalPadding,
       bottom: bottomPadding,
       child: IgnorePointer(
         ignoring: !_controller.isChapterControlsVisible,
@@ -498,7 +509,6 @@ class ReaderScreenState extends State<ReaderScreen> {
     final bool showGap = preferences.showPageGap;
     final layout = _scrollImageLayout(context);
     final bool showCommentTail = _controller.shouldShowCommentTailPage(page);
-    final bool hasNextChapter = page.nextHref.trim().isNotEmpty;
     final ScrollPhysics scrollPhysics =
         (_controller.isScaleGestureActive || _controller.zoomScale > 1.01)
         ? const NeverScrollableScrollPhysics()
@@ -524,14 +534,12 @@ class ReaderScreenState extends State<ReaderScreen> {
         ),
         controller: _controller.scrollController,
         physics: scrollPhysics,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.only(top: layout.top, bottom: 16),
-        itemCount:
-            page.imageUrls.length + (showCommentTail || hasNextChapter ? 1 : 0),
+        itemCount: page.imageUrls.length + (showCommentTail ? 1 : 0),
         itemBuilder: (BuildContext context, int index) {
           if (index >= page.imageUrls.length) {
-            return showCommentTail
-                ? _buildReaderCommentTailPage(context, page)
-                : _buildReaderNextChapterFooter();
+            return _buildReaderCommentTailPage(context, page);
           }
           return Padding(
             key: _controller.imageItemKeyFor(index),
@@ -682,10 +690,6 @@ class ReaderScreenState extends State<ReaderScreen> {
                     page: page,
                     imageUrl: page.imageUrls[index],
                     constraints: constraints,
-                    showNextChapterFooter:
-                        !showCommentTail &&
-                        hasNextChapter &&
-                        index == page.imageUrls.length - 1,
                   );
             final Widget wrappedBody = isCommentPage
                 ? pageBody
@@ -697,12 +701,18 @@ class ReaderScreenState extends State<ReaderScreen> {
                       }
                       return false;
                     },
-                    child: SingleChildScrollView(
-                      controller: _controller.pagedScrollControllerFor(index),
-                      physics: _controller.isZoomGestureLocked
-                          ? const NeverScrollableScrollPhysics()
-                          : const BouncingScrollPhysics(),
-                      child: pageBody,
+                    child: NotificationListener<ScrollMetricsNotification>(
+                      onNotification: (_) {
+                        _controller.alignPagedImage(index);
+                        return false;
+                      },
+                      child: SingleChildScrollView(
+                        controller: _controller.pagedScrollControllerFor(index),
+                        physics: _controller.isZoomGestureLocked
+                            ? const NeverScrollableScrollPhysics()
+                            : const BouncingScrollPhysics(),
+                        child: pageBody,
+                      ),
                     ),
                   );
             return Padding(
@@ -822,7 +832,6 @@ class ReaderScreenState extends State<ReaderScreen> {
     required ReaderPageData page,
     required String imageUrl,
     required BoxConstraints constraints,
-    required bool showNextChapterFooter,
   }) {
     final ReaderPreferences preferences = _controller.preferences;
     return ConstrainedBox(
@@ -832,20 +841,13 @@ class ReaderScreenState extends State<ReaderScreen> {
           constraints: BoxConstraints(
             maxWidth: wideReaderMaxWidth(context, preferences.pageFit),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              _buildReaderImageFrame(
-                context,
-                page: page,
-                imageUrl: imageUrl,
-                viewportHeight: preferences.pageFit == ReaderPageFit.fitScreen
-                    ? constraints.maxHeight
-                    : null,
-              ),
-              if (showNextChapterFooter) _buildReaderNextChapterFooter(),
-            ],
+          child: _buildReaderImageFrame(
+            context,
+            page: page,
+            imageUrl: imageUrl,
+            viewportHeight: preferences.pageFit == ReaderPageFit.fitScreen
+                ? constraints.maxHeight
+                : null,
           ),
         ),
       ),
@@ -931,11 +933,13 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (notification.depth != 0) return;
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
+      _userScrolling = true;
       _controller.cancelAutoTurn();
       return;
     }
-    if (notification is ScrollEndNotification &&
-        notification.dragDetails != null) {
+    // 惯性滚动停止时 dragDetails 为空，仍需恢复这次手动滚动暂停的计时器。
+    if (notification is ScrollEndNotification && _userScrolling) {
+      _userScrolling = false;
       _controller.restartAutoTurnAfterScroll();
     }
   }

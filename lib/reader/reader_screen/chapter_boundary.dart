@@ -1,63 +1,26 @@
 part of '../reader_screen.dart';
 
 extension _ReaderChapterBoundary on ReaderScreenState {
-  Widget _buildReaderNextChapterFooter() {
-    return SizedBox(
-      height: _controller.isPaged ? 72 : 80,
-      child: Center(
-        child: ListenableBuilder(
-          listenable: _controller.gestureFrameListenable,
-          builder: (BuildContext context, Widget? _) =>
-              _buildReaderChapterBoundaryCue(
-                context,
-                isPrevious: false,
-                compact: false,
-              ),
-        ),
-      ),
-    );
-  }
-
   Widget _buildNextChapterCue() {
     return Positioned.fill(
       child: ListenableBuilder(
         listenable: _controller.gestureFrameListenable,
-        builder: (BuildContext context, Widget? _) =>
-            _buildNextChapterCueStack(context),
+        builder: (BuildContext context, Widget? _) {
+          final isPrevious = _controller.previousChapterPullDistance > 0;
+          if (!isPrevious && _controller.nextChapterPullDistance <= 0) {
+            return const SizedBox.shrink();
+          }
+          return _buildBoundaryCueOverlayEntry(context, isPrevious: isPrevious);
+        },
       ),
-    );
-  }
-
-  Widget _buildNextChapterCueStack(BuildContext context) {
-    final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
-    final bool showPreviousCue = _controller.previousChapterPullDistance > 0;
-    final bool showNextCue = _controller.nextChapterPullDistance > 0;
-    return Stack(
-      children: <Widget>[
-        if (showPreviousCue)
-          _buildBoundaryCueOverlayEntry(
-            context,
-            isPrevious: true,
-
-            viewPadding: viewPadding,
-          ),
-        if (showNextCue)
-          _buildBoundaryCueOverlayEntry(
-            context,
-            isPrevious: false,
-
-            viewPadding: viewPadding,
-          ),
-      ],
     );
   }
 
   Widget _buildBoundaryCueOverlayEntry(
     BuildContext context, {
     required bool isPrevious,
-
-    required EdgeInsets viewPadding,
   }) {
+    final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
     final ReaderPreferences preferences = _controller.preferences;
     final Alignment alignment;
     final EdgeInsets padding;
@@ -83,11 +46,7 @@ extension _ReaderChapterBoundary on ReaderScreenState {
       alignment: alignment,
       child: Padding(
         padding: padding,
-        child: _buildReaderChapterBoundaryCue(
-          context,
-          isPrevious: isPrevious,
-          compact: true,
-        ),
+        child: _buildReaderChapterBoundaryCue(context, isPrevious: isPrevious),
       ),
     );
   }
@@ -95,7 +54,6 @@ extension _ReaderChapterBoundary on ReaderScreenState {
   Widget _buildReaderChapterBoundaryCue(
     BuildContext context, {
     required bool isPrevious,
-    required bool compact,
   }) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final ReaderPreferences preferences = _controller.preferences;
@@ -132,10 +90,7 @@ extension _ReaderChapterBoundary on ReaderScreenState {
     };
     final String label = isPrevious ? '上一章' : '下一章';
     final Color accentColor = colorScheme.primary;
-    final double bgAlpha = compact ? 0.82 : 0.92;
-    final double height = compact ? 36.0 : 44.0;
-    final double iconSize = compact ? 18.0 : 20.0;
-    final double fontSize = compact ? 12.0 : 13.0;
+    const double iconSize = 18;
 
     return AnimatedOpacity(
       duration: const Duration(milliseconds: 260),
@@ -146,11 +101,11 @@ extension _ReaderChapterBoundary on ReaderScreenState {
         curve: Curves.easeOutQuart,
         scale: isReady ? 1.0 : 0.88 + (progress * 0.12),
         child: Container(
-          height: height,
-          padding: EdgeInsets.symmetric(horizontal: compact ? 14 : 18),
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
           decoration: BoxDecoration(
-            color: colorScheme.surface.withValues(alpha: bgAlpha),
-            borderRadius: BorderRadius.circular(height / 2),
+            color: colorScheme.surface.withValues(alpha: 0.82),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(
               color: accentColor.withValues(
                 alpha: isReady ? 0.5 : 0.15 + (progress * 0.2),
@@ -179,7 +134,7 @@ extension _ReaderChapterBoundary on ReaderScreenState {
                     alpha: isReady ? 1 : 0.5 + (progress * 0.5),
                   ),
                 ),
-              SizedBox(width: compact ? 4 : 6),
+              const SizedBox(width: 4),
               Text(
                 isLoading ? '加载中' : (isReady ? '松手跳转' : label),
                 style: TextStyle(
@@ -188,7 +143,7 @@ extension _ReaderChapterBoundary on ReaderScreenState {
                       : colorScheme.onSurface.withValues(
                           alpha: 0.6 + (progress * 0.4),
                         ),
-                  fontSize: fontSize,
+                  fontSize: 12,
                   fontWeight: isReady ? FontWeight.w700 : FontWeight.w600,
                   height: 1.0,
                 ),

@@ -57,8 +57,11 @@ class AppNavigationState {
 class AppWebViewState {
   bool isPrimaryWebViewAttached = false;
   bool isDownloadWebViewAttached = false;
-  int downloadActiveLoadId = 0;
-  Completer<ReaderPageData>? downloadExtractionCompleter;
+  Future<void>? primaryAttachment;
+  Future<void>? downloadAttachment;
+  bool preparingDownload = false;
+  int nextDownloadId = 0;
+  ({int id, Uri uri, Completer<ReaderPageData> result})? download;
 }
 
 class AppLibraryState {

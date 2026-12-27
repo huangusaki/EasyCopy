@@ -1,4 +1,7 @@
+import 'package:reader/config/app_config.dart';
 import 'package:reader/models/page_models.dart';
+import 'package:reader/services/system_proxy_resolver.dart';
+import 'package:reader/services/uri_keys.dart';
 
 typedef ReaderPageMaybeLoader = Future<ReaderPageData?> Function(Uri uri);
 typedef ReaderPageLoader = Future<ReaderPageData> Function(Uri uri);
@@ -21,7 +24,7 @@ class ReaderPageDownloadResolver {
 
   Future<ReaderPageData> resolve(Uri chapterUri) async {
     final ReaderPageData? pageCachedPage = await _loadFromPageCache(chapterUri);
-    if (_hasRemoteImageList(pageCachedPage)) {
+    if (_hasRemoteImageList(chapterUri, pageCachedPage)) {
       return pageCachedPage!;
     }
 
@@ -29,7 +32,7 @@ class ReaderPageDownloadResolver {
     final ReaderPageData? storageCachedPage = await _loadFromStorageCache(
       chapterUri,
     );
-    if (_hasUsableImageList(storageCachedPage)) {
+    if (_hasUsableImageList(chapterUri, storageCachedPage)) {
       return storageCachedPage!;
     }
 
@@ -41,28 +44,43 @@ class ReaderPageDownloadResolver {
       final ReaderPageData lightweightPage = await _loadFromLightweightSource(
         chapterUri,
       );
-      if (!_hasRemoteImageList(lightweightPage)) {
+      if (!_hasRemoteImageList(chapterUri, lightweightPage)) {
         throw StateError('章节解析失败');
       }
       return lightweightPage;
+    } on SystemProxyConfigurationException {
+      rethrow;
     } catch (_) {
       if (_loadFromWebViewFallback == null) rethrow;
       // Let WebView fallback handle parser incompatibilities.
     }
 
     final ReaderPageData page = await _loadFromWebViewFallback(chapterUri);
-    if (!_hasRemoteImageList(page)) {
+    if (!_hasRemoteImageList(chapterUri, page)) {
       throw StateError('章节解析失败');
     }
     return page;
   }
 
-  bool _hasUsableImageList(ReaderPageData? page) {
-    return page != null && page.imageUrls.isNotEmpty;
+  // 允许站点切换域名、补尾斜杠或查询参数，不接受重定向到另一章。
+  static bool matchesChapter(Uri chapter, String href) {
+    final uri = Uri.tryParse(href);
+    return uri != null &&
+        uri.scheme == 'https' &&
+        uri.host.isNotEmpty &&
+        AppConfig.rewriteToCurrentHost(uri).authority ==
+            AppConfig.rewriteToCurrentHost(chapter).authority &&
+        UriKeys.catalogPath(href) == UriKeys.catalogPath(chapter.toString());
   }
 
-  bool _hasRemoteImageList(ReaderPageData? page) {
-    return _hasUsableImageList(page) &&
+  bool _hasUsableImageList(Uri chapter, ReaderPageData? page) {
+    return page != null &&
+        page.imageUrls.isNotEmpty &&
+        matchesChapter(chapter, page.uri);
+  }
+
+  bool _hasRemoteImageList(Uri chapter, ReaderPageData? page) {
+    return _hasUsableImageList(chapter, page) &&
         page!.imageUrls.every((String url) {
           final Uri? uri = Uri.tryParse(url);
           return uri != null &&

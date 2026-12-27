@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:http/http.dart' as http;
 import 'package:reader/config/app_config.dart';
 import 'package:reader/services/debug_trace.dart';
+import 'package:reader/services/image_cache.dart';
 import 'package:reader/services/network_transport.dart';
 
 class NetworkDiagnostics {
@@ -36,9 +37,7 @@ class NetworkDiagnostics {
             uri,
             headers: <String, String>{
               'Range': 'bytes=0-31',
-              'User-Agent': AppConfig.desktopUserAgent,
-              if (referer.trim().isNotEmpty) 'Referer': referer.trim(),
-              'Accept': 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+              ...AppImageCaches.readerImageHeaders(referer),
             },
           )
           .timeout(_timeout);

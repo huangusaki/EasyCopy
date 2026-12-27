@@ -39,7 +39,7 @@ class MobileFloatingNavBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
-    final bool isTablet = usesAndroidTabletLayout(context);
+    final bool isTablet = usesTabletLayout(context);
 
     final Widget bar = SafeArea(
       top: false,

@@ -5,7 +5,6 @@ class _StorageSection extends StatefulWidget {
     required this.state,
     required this.busy,
     required this.migrationProgress,
-    required this.supportsCustomDirs,
     this.onPickStorageDirectory,
     this.onResetStorageDirectory,
     this.onRescanStorageDirectory,
@@ -14,7 +13,6 @@ class _StorageSection extends StatefulWidget {
   final DownloadStorageState state;
   final bool busy;
   final StorageMigrationProgress? migrationProgress;
-  final bool supportsCustomDirs;
   final VoidCallback? onPickStorageDirectory;
   final VoidCallback? onResetStorageDirectory;
   final AsyncValueGetter<String>? onRescanStorageDirectory;
@@ -69,7 +67,6 @@ class _StorageSectionState extends State<_StorageSection> {
               ),
             ],
           ),
-          const SizedBox(height: 14),
           if (widget.state.isLoading && widget.migrationProgress == null)
             const Text('正在读取缓存目录…')
           else if (widget.state.errorMessage.isNotEmpty)
@@ -77,50 +74,48 @@ class _StorageSectionState extends State<_StorageSection> {
               widget.state.errorMessage,
               style: TextStyle(color: colorScheme.error, height: 1.4),
             ),
-          if (widget.supportsCustomDirs) ...<Widget>[
-            const SizedBox(height: 14),
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: canEdit ? widget.onPickStorageDirectory : null,
-                    icon: widget.busy
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.drive_folder_upload_rounded),
-                    label: Text(widget.state.isCustom ? '更换位置' : '选择目录'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: canRescan
-                        ? () => _handleRescanStorageDirectory(context)
-                        : null,
-                    icon: _isRescanning
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Icon(Icons.manage_search_rounded),
-                    label: Text(_isRescanning ? '扫描中…' : '扫描当前目录'),
-                  ),
-                ),
-              ],
-            ),
-            if (widget.state.isCustom && widget.onResetStorageDirectory != null)
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: canEdit ? widget.onResetStorageDirectory : null,
-                  child: const Text('恢复默认'),
+          const SizedBox(height: 14),
+          Row(
+            children: <Widget>[
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: canEdit ? widget.onPickStorageDirectory : null,
+                  icon: widget.busy
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.drive_folder_upload_rounded),
+                  label: Text(widget.state.isCustom ? '更换位置' : '选择目录'),
                 ),
               ),
-          ],
+              const SizedBox(width: 10),
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: canRescan
+                      ? () => _handleRescanStorageDirectory(context)
+                      : null,
+                  icon: _isRescanning
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.manage_search_rounded),
+                  label: Text(_isRescanning ? '扫描中…' : '扫描当前目录'),
+                ),
+              ),
+            ],
+          ),
+          if (widget.state.isCustom && widget.onResetStorageDirectory != null)
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton(
+                onPressed: canEdit ? widget.onResetStorageDirectory : null,
+                child: const Text('恢复默认'),
+              ),
+            ),
           if (widget.migrationProgress != null) ...<Widget>[
             const SizedBox(height: 14),
             _MigrationProgressPanel(progress: widget.migrationProgress!),

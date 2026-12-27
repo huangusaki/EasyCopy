@@ -4,7 +4,22 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:reader/config/app_config.dart';
 import 'package:reader/models/network_preferences.dart';
+import 'package:reader/utils/platform_capabilities.dart';
+
+/// 系统代理存在但当前不受支持或配置无效（例如 iOS PAC 自动代理）。
+class SystemProxyConfigurationException implements Exception {
+  const SystemProxyConfigurationException(this.message);
+
+  final String message;
+
+  String get displayMessage =>
+      message.contains('系统代理') ? message : '系统代理不可用：$message';
+
+  @override
+  String toString() => displayMessage;
+}
 
 @immutable
 class SystemProxyConfig {
@@ -12,6 +27,7 @@ class SystemProxyConfig {
     this.httpProxy,
     this.httpsProxy,
     this.allProxy,
+    this.error,
     this.bypassPatterns = const <String>[],
   });
 
@@ -20,6 +36,7 @@ class SystemProxyConfig {
   final String? httpProxy;
   final String? httpsProxy;
   final String? allProxy;
+  final String? error;
   final List<String> bypassPatterns;
 
   bool get hasProxy =>
@@ -27,10 +44,16 @@ class SystemProxyConfig {
       (httpProxy ?? '').isNotEmpty ||
       (allProxy ?? '').isNotEmpty;
 
-  String? get primaryDisplayUrl => httpsProxy ?? httpProxy ?? allProxy;
+  String? get primaryDisplayUrl {
+    final proxy = httpsProxy ?? httpProxy ?? allProxy;
+    return proxy == null
+        ? null
+        : NetworkPreferences.stripProxyCredentials(proxy);
+  }
 
   /// 返回对指定 URI 生效的代理 URL；若命中 bypass 列表或无代理返回 null。
   String? proxyForUri(Uri uri) {
+    if (error != null) throw SystemProxyConfigurationException(error!);
     if (!hasProxy) {
       return null;
     }
@@ -107,6 +130,7 @@ class SystemProxyConfig {
         other.httpProxy == httpProxy &&
         other.httpsProxy == httpsProxy &&
         other.allProxy == allProxy &&
+        other.error == error &&
         listEquals(other.bypassPatterns, bypassPatterns);
   }
 
@@ -115,6 +139,7 @@ class SystemProxyConfig {
     httpProxy,
     httpsProxy,
     allProxy,
+    error,
     Object.hashAll(bypassPatterns),
   );
 }
@@ -124,37 +149,54 @@ typedef SystemProxyDetector = Future<SystemProxyConfig> Function();
 /// 跨平台系统代理探测器：
 /// - Windows：通过 WinHTTP FFI 读取当前用户的 IE/系统代理配置；
 /// - Android：通过平台方法通道读取 ConnectivityManager.defaultProxy；
+/// - iOS：由 CFNetwork 按目标网址处理系统代理和例外规则；
 /// - 其余平台与兜底：读取标准进程代理环境变量。
 class SystemProxyResolver {
   SystemProxyResolver({
     SystemProxyDetector? detector,
     Duration cacheTtl = const Duration(seconds: 5),
     DateTime Function()? now,
+    @visibleForTesting bool? isIOS,
   }) : _detector = detector,
        _cacheTtl = cacheTtl,
-       _now = now ?? DateTime.now;
+       _now = now ?? DateTime.now,
+       _isIOS = isIOS;
 
   static final SystemProxyResolver instance = SystemProxyResolver();
 
   static const MethodChannel _platformChannel = MethodChannel(
     'easy_copy/reader_platform/methods',
   );
+  static const int _maxIosCacheEntries = 64;
 
   final SystemProxyDetector? _detector;
   final Duration _cacheTtl;
   final DateTime Function() _now;
+  final bool? _isIOS;
 
   SystemProxyConfig _cached = SystemProxyConfig.none;
   DateTime? _cachedAt;
   Future<SystemProxyConfig>? _pending;
+  final Map<String, ({SystemProxyConfig config, DateTime checkedAt})>
+  _iosCache = <String, ({SystemProxyConfig config, DateTime checkedAt})>{};
+  final Map<String, Future<SystemProxyConfig>> _iosPending =
+      <String, Future<SystemProxyConfig>>{};
 
   SystemProxyConfig get lastKnown => _cached;
 
   void invalidate() {
     _cachedAt = null;
+    _iosCache.clear();
+    _iosPending.clear();
   }
 
-  Future<SystemProxyConfig> resolve({bool forceRefresh = false}) {
+  Future<SystemProxyConfig> resolve({bool forceRefresh = false, Uri? target}) {
+    if ((_isIOS ?? Platform.isIOS) && _detector == null) {
+      return _resolveIosCached(
+        target ?? AppConfig.baseUri,
+        forceRefresh: forceRefresh,
+      );
+    }
     final DateTime? checkedAt = _cachedAt;
     if (!forceRefresh &&
         checkedAt != null &&
@@ -162,6 +204,65 @@ class SystemProxyResolver {
       return Future<SystemProxyConfig>.value(_cached);
     }
     return _pending ??= _detect().whenComplete(() => _pending = null);
+  }
+
+  static String _iosCacheKey(Uri uri) {
+    final String scheme = uri.scheme.toLowerCase();
+    final String host = uri.host.toLowerCase();
+    final int port = uri.hasPort ? uri.port : (scheme == 'https' ? 443 : 80);
+    return '$scheme://$host:$port';
+  }
+
+  Future<SystemProxyConfig> _resolveIosCached(
+    Uri uri, {
+    required bool forceRefresh,
+  }) {
+    final String key = _iosCacheKey(uri);
+    if (!forceRefresh) {
+      final cached = _iosCache[key];
+      if (cached != null && _now().difference(cached.checkedAt) < _cacheTtl) {
+        return Future<SystemProxyConfig>.value(cached.config);
+      }
+      final existing = _iosPending[key];
+      if (existing != null) {
+        return existing;
+      }
+    } else {
+      _iosCache.remove(key);
+    }
+    late final Future<SystemProxyConfig> pending;
+    pending = _resolveIos(uri)
+        .then<SystemProxyConfig>((result) {
+          // 刷新或切网后，先发后到的查询也要使用最新结果。
+          if (!identical(_iosPending[key], pending)) {
+            return resolve(target: uri);
+          }
+          if (_iosCache.length >= _maxIosCacheEntries) _iosCache.clear();
+          _iosCache[key] = (config: result, checkedAt: _now());
+          if (key == _iosCacheKey(AppConfig.baseUri)) _cached = result;
+          return result;
+        })
+        .whenComplete(() {
+          if (identical(_iosPending[key], pending)) {
+            _iosPending.remove(key);
+          }
+        });
+    return _iosPending[key] = pending;
+  }
+
+  Future<SystemProxyConfig> _resolveIos(Uri uri) async {
+    // 站点、图床和 DNS 可能分别命中不同的例外规则，按目标主机短期缓存并合并并发查询。
+    try {
+      final proxy = await PlatformCapabilities.iosChannel.invokeMethod<String>(
+        'systemProxy',
+        uri.toString(),
+      );
+      return SystemProxyConfig(allProxy: proxy);
+    } on MissingPluginException {
+      return SystemProxyConfig.none;
+    } on PlatformException catch (error) {
+      return SystemProxyConfig(error: error.message ?? '无法读取系统代理');
+    }
   }
 
   Future<SystemProxyConfig> _detect() async {

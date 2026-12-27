@@ -202,17 +202,20 @@ class _PagerJumpSheetState extends State<_PagerJumpSheet> {
 
   @override
   Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+      child: _buildControls(context),
+    );
+  }
+
+  Widget _buildControls(BuildContext context) {
     final ColorScheme colorScheme = Theme.of(context).colorScheme;
     final int? total = widget.totalPageCount;
     final bool sliderEnabled = total != null && total > 1;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        4,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
+    return SingleChildScrollView(
+      reverse: true,
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

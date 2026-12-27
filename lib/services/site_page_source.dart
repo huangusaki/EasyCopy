@@ -8,6 +8,7 @@ import 'package:reader/services/navigation_request_guard.dart';
 import 'package:reader/services/network_diagnostics.dart';
 import 'package:reader/services/site_api_client.dart';
 import 'package:reader/services/site_html_page_loader.dart';
+import 'package:reader/services/system_proxy_resolver.dart';
 
 typedef SitePageLoader =
     Future<SitePage> Function(
@@ -127,6 +128,8 @@ class RoutedSitePageSource implements SitePageSource {
           );
           _probeReader(page, label: 'reader.first_image');
           return page;
+        } on SystemProxyConfigurationException {
+          rethrow;
         } catch (error) {
           final SitePageLoader? fallback = _readerFallback;
           if (fallback == null) rethrow;

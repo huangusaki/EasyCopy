@@ -266,6 +266,11 @@ extension _AppScreenReaderNavigation on _AppScreenState {
       return;
     }
     if (_isReaderMode) {
+      final commentFocus = _ui.readerScreenKey.currentState?.commentFocus;
+      if (commentFocus != null && commentFocus.hasFocus) {
+        commentFocus.unfocus();
+        return;
+      }
       await _exitReader();
       return;
     }

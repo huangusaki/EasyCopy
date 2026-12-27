@@ -136,7 +136,12 @@ class DownloadManagementPage extends StatelessWidget {
       storageBusyListenable,
       migrationProgressListenable,
     ]);
+    // 空书库不会显示“已缓存漫画”入口，固定目录也应能在这里下拉重扫。
+    final pullToRescan = supportsCustomDirs ? null : onRescanStorageDirectory;
     Widget content = CustomScrollView(
+      physics: pullToRescan == null
+          ? null
+          : const AlwaysScrollableScrollPhysics(),
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
@@ -196,7 +201,11 @@ class DownloadManagementPage extends StatelessWidget {
                   builder: (context, _) => _CachedLibrarySection(
                     comics: cachedComicsListenable.value,
                     isLoading: cachedComicsLoadingListenable.value,
-                    failed: cachedComicsFailedListenable.value,
+                    errorMessage: !cachedComicsFailedListenable.value
+                        ? null
+                        : pullToRescan != null
+                        ? '读取缓存失败，请下拉刷新'
+                        : '读取缓存失败，请重新扫描',
                     canExport: _canTransferArchives,
                     onOpenCachedComic: (item) {
                       Navigator.of(context).pop();
@@ -207,29 +216,33 @@ class DownloadManagementPage extends StatelessWidget {
                   ),
                 ),
               ),
-              const SliverToBoxAdapter(child: SizedBox(height: 16)),
-              SliverToBoxAdapter(
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([
-                    storageStateListenable,
-                    storageActivity,
-                  ]),
-                  builder: (context, _) => _StorageSection(
-                    state: storageStateListenable.value,
-                    busy: storageBusyListenable.value,
-                    migrationProgress: migrationProgressListenable.value,
-                    supportsCustomDirs: supportsCustomDirs,
-                    onPickStorageDirectory: onPickStorageDirectory,
-                    onResetStorageDirectory: onResetStorageDirectory,
-                    onRescanStorageDirectory: onRescanStorageDirectory,
+              if (supportsCustomDirs) ...[
+                const SliverToBoxAdapter(child: SizedBox(height: 16)),
+                SliverToBoxAdapter(
+                  child: ListenableBuilder(
+                    listenable: Listenable.merge([
+                      storageStateListenable,
+                      storageActivity,
+                    ]),
+                    builder: (context, _) => _StorageSection(
+                      state: storageStateListenable.value,
+                      busy: storageBusyListenable.value,
+                      migrationProgress: migrationProgressListenable.value,
+                      onPickStorageDirectory: onPickStorageDirectory,
+                      onResetStorageDirectory: onResetStorageDirectory,
+                      onRescanStorageDirectory: onRescanStorageDirectory,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
       ],
     );
+    if (pullToRescan != null) {
+      content = RefreshIndicator(onRefresh: pullToRescan, child: content);
+    }
     if (usesWideLayout(context)) {
       content = Align(
         alignment: Alignment.topCenter,

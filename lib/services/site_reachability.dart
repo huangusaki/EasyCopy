@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:reader/services/debug_trace.dart';
+import 'package:reader/services/system_proxy_resolver.dart';
 
 class SiteReachability {
   SiteReachability({
@@ -12,12 +13,14 @@ class SiteReachability {
   final Future<bool> Function() _probe;
   final void Function(bool offline) _onChanged;
   bool _isOffline = false;
+  String? _offlineReason;
   bool _running = false;
   int _generation = 0;
   Timer? _timer;
   Future<void>? _pending;
 
   bool get isOffline => _isOffline;
+  String? get offlineReason => _offlineReason;
 
   void start() {
     _running = true;
@@ -39,11 +42,10 @@ class SiteReachability {
 
   Future<void> _check(int generation) async {
     try {
-      final bool offline = !await Future.sync(_probe);
-      if (generation == _generation && offline != _isOffline) {
-        _isOffline = offline;
-        _onChanged(_isOffline);
-      }
+      final offline = !await Future.sync(_probe);
+      _update(generation, offline);
+    } on SystemProxyConfigurationException catch (error) {
+      _update(generation, true, reason: error.displayMessage);
     } catch (error) {
       DebugTrace.log('host.reachability_failed', {'error': error.toString()});
     } finally {
@@ -52,5 +54,15 @@ class SiteReachability {
         _timer = Timer(Duration(seconds: _isOffline ? 8 : 30), check);
       }
     }
+  }
+
+  void _update(int generation, bool offline, {String? reason}) {
+    if (generation != _generation ||
+        (offline == _isOffline && reason == _offlineReason)) {
+      return;
+    }
+    _isOffline = offline;
+    _offlineReason = reason;
+    _onChanged(offline);
   }
 }

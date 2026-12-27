@@ -5,8 +5,10 @@ import 'package:reader/models/app_preferences.dart';
 const double kWideLayoutBreakpoint = 900;
 const double kWideReaderControlsMaxWidth = 720;
 
-bool usesAndroidTabletLayout(BuildContext context) {
-  return Theme.of(context).platform == TargetPlatform.android &&
+bool usesTabletLayout(BuildContext context) {
+  final platform = Theme.of(context).platform;
+  return (platform == TargetPlatform.android ||
+          platform == TargetPlatform.iOS) &&
       MediaQuery.sizeOf(context).shortestSide >= 600;
 }
 

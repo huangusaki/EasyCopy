@@ -45,11 +45,13 @@ extension _ReaderCommentCloud on ReaderScreenState {
       children: <Widget>[
         TextField(
           controller: _controller.commentController,
+          focusNode: commentFocus,
           enabled: !_controller.isCommentSubmitting,
           readOnly: !isAuthenticated,
           onTap: !isAuthenticated
               ? () => unawaited(widget.onRequestAuth())
-              : null,
+              : _controller.hideChapterControls,
+          onTapOutside: (_) => commentFocus.unfocus(),
           maxLines: 3,
           minLines: 2,
           textInputAction: TextInputAction.newline,

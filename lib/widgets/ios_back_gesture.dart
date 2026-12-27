@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/widgets.dart';
 
@@ -87,7 +85,8 @@ class _IosBackGestureState extends State<IosBackGesture> {
 
   @override
   Widget build(BuildContext context) {
-    final double edge = math.max(20, MediaQuery.viewPaddingOf(context).left);
+    // 横屏切口的安全区可达数十点，不应把整块区域都分配给返回手势。
+    const double edge = 20;
     return Positioned.fill(
       // 只在左缘参与向右拖动竞争，第二指落下时立刻让出给缩放等下层手势。
       child: Listener(

@@ -77,6 +77,7 @@ class SiteApiClient {
 
   static final SiteApiClient instance = SiteApiClient();
   static const String _chapterCommentApiHost = 'api.mangacopy.com';
+  static const String _userInfoPath = '/api/v2/web/user/info';
 
   final http.Client _client;
   final SiteSession _session;
@@ -199,15 +200,50 @@ class SiteApiClient {
     );
   }
 
+  Future<void> acceptWebLogin(Uri loginUri, Map<String, String> cookies) async {
+    final token = cookies['token'];
+    if (loginUri.scheme != 'https' ||
+        loginUri.origin != _baseUri.origin ||
+        token == null ||
+        token.isEmpty) {
+      throw SiteApiException('登录页面已变化，请重新登录。');
+    }
+    final generation = _session.generation;
+    // 只验证本次网页登录的凭据，不能沿用现有账号或触发自动续期。
+    final response = await NetworkClient.get(
+      _client,
+      loginUri.resolve(_userInfoPath),
+      headers: {
+        ..._buildRequestHeaders(
+          authorization: 'Token $token',
+          contentType: 'application/x-www-form-urlencoded',
+        ),
+        'Cookie': 'token=$token',
+      },
+      followRedirects: false,
+      label: 'api.web_login',
+    );
+    final payload = _tryDecodeJsonMap(response);
+    if (response.statusCode != 200 || payload == null) {
+      throw SiteApiException('无法确认登录状态，请重试。');
+    }
+    _checkApiStatus(payload, response.statusCode, '网页登录失败');
+    final user = _parseUser(payload);
+    if (user.userId.isEmpty) throw SiteApiException('无法确认登录账号，请重试。');
+    _checkSessionGeneration(generation);
+    await _session.saveToken(token, cookies: cookies, userId: user.userId);
+    if (_session.token != token) throw _SessionChangedException();
+    _lastProfileUser = (generation: _session.generation, user: user);
+    _reuseUserAfterLogin = true;
+  }
+
   Future<ProfileUserData> loadUserInfo({bool forLogin = false}) async {
     await _session.ensureInitialized();
     final int generation = _session.generation;
     if (!_session.isAuthenticated) {
       throw SiteApiException('请先登录后再操作。');
     }
-    final Map<String, Object?> payload = await _getJson(
-      '/api/v2/web/user/info',
-    );
+    final Map<String, Object?> payload = await _getJson(_userInfoPath);
     final ProfileUserData user = _parseUser(payload);
     _checkSessionGeneration(generation);
     await _session.bindUserId(user.userId, expectedGeneration: generation);

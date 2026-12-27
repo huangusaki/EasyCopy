@@ -405,7 +405,7 @@ class ProfilePageView extends StatelessWidget {
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: usesAndroidTabletLayout(context) ? 840 : double.infinity,
+          maxWidth: usesTabletLayout(context) ? 840 : double.infinity,
         ),
         child: Column(spacing: 18, children: [account, ...library, settings]),
       ),

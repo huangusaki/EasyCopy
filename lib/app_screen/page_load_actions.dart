@@ -2,11 +2,15 @@ part of '../app_screen.dart';
 
 /// 缓存命中后延迟刷新，避开切页高峰。
 const Duration _backgroundRevalidateDelay = Duration(milliseconds: 1200);
-const String _offlinePageMessage = '当前无网络，此页尚未缓存';
 const String _missingLocalComicMessage = '本地漫画文件不存在或已损坏';
 const String _unreadableLocalComicMessage = '无法读取本地漫画';
+const String _blockedNavigationMessage = '已阻止跳转到站外页面';
+const String _loginRequiredMessage = '请登录后查看此页';
 
 extension _AppScreenPageLoadActions on _AppScreenState {
+  String get _offlinePageMessage =>
+      _reachability.offlineReason ?? '当前无网络，此页尚未缓存';
+
   void _setPendingLocation(
     Uri uri, {
     required StandardPageLoadHandle<SitePage> pendingLoad,
@@ -303,14 +307,14 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     return true;
   }
 
-  void _failPendingPageLoad(String message) {
+  void _failPendingPageLoad(Object error) {
     final StandardPageLoadHandle<SitePage>? pendingLoad = _pendingPageLoad;
     if (pendingLoad == null) {
       _detachPrimaryWebViewIfIdle();
       return;
     }
     if (!pendingLoad.completer.isCompleted) {
-      pendingLoad.completer.completeError(message);
+      pendingLoad.completer.completeError(error);
     }
     _standardPageLoadController.clear(pendingLoad);
     _detachPrimaryWebViewIfIdle();
@@ -345,7 +349,7 @@ extension _AppScreenPageLoadActions on _AppScreenState {
         : _profileUriWithSort(uri);
     final imported = isLocalComic(targetUri.toString());
     if (!imported && !AppConfig.isAllowedNavigationUri(targetUri)) {
-      _showNotice('已阻止跳转到站外页面');
+      _showNotice(_blockedNavigationMessage);
       return;
     }
     if (!skipPersistVisiblePageState) _scrollState.persistVisiblePageState();
@@ -658,9 +662,11 @@ extension _AppScreenPageLoadActions on _AppScreenState {
     }
 
     final message = switch (error) {
-      SecureStorageException() => '登录信息暂时不可用，请重试。',
+      SecureStorageException() => error.toString(),
+      SystemProxyConfigurationException() => error.displayMessage,
       TimeoutException() => '连接超时，请稍后重试。',
       ClientException() ||
+      WebResourceError() ||
       SocketException() ||
       HttpException() ||
       HandshakeException() => '无法连接站点，请检查网络。',
@@ -670,6 +676,8 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       FileSystemException() => '无法读取本地文件。',
       _missingLocalComicMessage => _missingLocalComicMessage,
       _unreadableLocalComicMessage => _unreadableLocalComicMessage,
+      _blockedNavigationMessage => _blockedNavigationMessage,
+      _loginRequiredMessage => _loginRequiredMessage,
       _ => '页面暂时无法加载，请稍后重试。',
     };
     final page = _page;

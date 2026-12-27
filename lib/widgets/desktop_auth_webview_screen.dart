@@ -86,7 +86,13 @@ class _DesktopAuthWebViewScreenState extends State<DesktopAuthWebViewScreen> {
             if (_isLoading) _errorMessage = '';
           });
           if (state == LoadingState.navigationCompleted) {
-            unawaited(captureWebViewLogin(context, controller.executeScript));
+            unawaited(
+              captureWebViewLogin(
+                context,
+                widget.loginUri,
+                controller.executeScript,
+              ),
+            );
           }
         }),
       );

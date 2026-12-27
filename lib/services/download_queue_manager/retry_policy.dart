@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:reader/services/comic_download_service/download_contracts.dart';
 import 'package:reader/services/download_queue_store.dart';
+import 'package:reader/services/system_proxy_resolver.dart';
 
 class DownloadRetryPolicy {
   const DownloadRetryPolicy({
@@ -20,7 +21,9 @@ class DownloadRetryPolicy {
     DateTime now,
   ) {
     final String message = formatDownloadError(error);
-    final bool retry = task.autoRetryCount < maxRetries;
+    final bool retry =
+        error is! SystemProxyConfigurationException &&
+        task.autoRetryCount < maxRetries;
     final int count = retry ? task.autoRetryCount + 1 : task.autoRetryCount;
     return task.copyWith(
       status: DownloadQueueTaskStatus.failed,
@@ -114,6 +117,7 @@ String formatDownloadError(Object error) {
           : error.code,
     DownloadPausedException error => error.message,
     DownloadCancelledException error => error.message,
+    SystemProxyConfigurationException error => error.displayMessage,
     _ => error.toString(),
   };
 }

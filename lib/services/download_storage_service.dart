@@ -86,6 +86,8 @@ class DownloadStorageService {
 
   static final DownloadStorageService instance = DownloadStorageService();
   static const String downloadsDirectoryName = 'EasyCopyDownloads';
+  static const String iosDefaultStorageKey =
+      'ios:documents/$downloadsDirectoryName';
 
   final AppPreferencesController _preferencesController;
   final DownloadPreferencesProvider? _preferencesProvider;
@@ -145,7 +147,10 @@ class DownloadStorageService {
         isCustom: isCustom,
         isDocumentTree: false,
         isWritable: true,
-        storageIdentity: 'file:$canonicalPath',
+        // The iOS data container UUID can change across installs and restores.
+        storageIdentity: Platform.isIOS && !isCustom
+            ? iosDefaultStorageKey
+            : 'file:$canonicalPath',
         comparablePath: canonicalPath,
       );
     } catch (error) {

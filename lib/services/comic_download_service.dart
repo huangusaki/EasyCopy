@@ -20,6 +20,7 @@ import 'package:reader/services/comic_image_files.dart';
 import 'package:reader/services/debug_trace.dart';
 import 'package:reader/services/download_queue_store.dart';
 import 'package:reader/services/download_storage_service.dart';
+import 'package:reader/services/image_cache.dart';
 import 'package:reader/services/local_comic.dart';
 import 'package:reader/services/persistence/serial_executor.dart';
 import 'package:reader/services/tree_image_provider.dart';
@@ -138,7 +139,6 @@ class ComicDownloadService {
 
   Future<void> downloadChapter(
     ReaderPageData page, {
-    String cookieHeader = '',
     String? comicUri,
     String? chapterHref,
     String? chapterLabel,
@@ -263,11 +263,7 @@ class ComicDownloadService {
     );
     final List<String> orderedSavedFiles = await _imageDownloader.download(
       imageUrls: page.imageUrls,
-      headers: <String, String>{
-        'User-Agent': AppConfig.desktopUserAgent,
-        'Referer': page.uri,
-        if (cookieHeader.trim().isNotEmpty) 'Cookie': cookieHeader.trim(),
-      },
+      headers: AppImageCaches.readerImageHeaders(page.uri),
       existingFiles: existingFiles,
       writeImage: (String fileName, Uint8List bytes) => root.writeBytes(
         _joinRelativePath(<String>[directory, fileName]),

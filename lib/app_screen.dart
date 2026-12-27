@@ -58,6 +58,7 @@ import 'package:reader/services/page_repository.dart';
 import 'package:reader/services/primary_tab_session_store.dart';
 import 'package:reader/services/rank_filter_selection.dart';
 import 'package:reader/services/reader_navigation_repairer.dart';
+import 'package:reader/services/reader_page_download_resolver.dart';
 import 'package:reader/services/site_api_client.dart';
 import 'package:reader/services/site_html_page_loader.dart';
 import 'package:reader/services/site_html_page_parser.dart';
@@ -65,6 +66,7 @@ import 'package:reader/services/site_page_source.dart';
 import 'package:reader/services/site_reachability.dart';
 import 'package:reader/services/site_session.dart';
 import 'package:reader/services/standard_page_load_controller.dart';
+import 'package:reader/services/system_proxy_resolver.dart';
 import 'package:reader/services/uri_keys.dart';
 import 'package:reader/services/webview_page_payload_decoder.dart';
 import 'package:reader/utils/platform_capabilities.dart';
@@ -103,6 +105,8 @@ import 'package:rhttp/rhttp.dart'
         RhttpWrappedClientException;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import 'package:webview_flutter_wkwebview/webview_flutter_wkwebview.dart'
+    show WebKitWebResourceError;
 
 part 'app_screen/bootstrap_actions.dart';
 part 'app_screen/archive_actions.dart';
@@ -284,6 +288,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _disposeWebViewPipeline();
     _readerServices.platformBridge.syncPresentation(null);
     _reachability.stop();
     _shell.silentRetry.reset();
@@ -318,6 +323,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
     _resumed = state == AppLifecycleState.resumed;
     if (_resumed) {
       unawaited(DisplayModeService.requestHighRefreshRate());
+      unawaited(_restoreSessionAfterUnlock());
       unawaited(_resumeNetworkMonitoring());
       return;
     }
@@ -373,7 +379,6 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
   AppRouteState get _routes => AppRouteState(
     page: _page,
     currentUri: _currentUri,
-    selectedIndex: _nav.selectedIndex,
     isAuthenticated: _services.session.isAuthenticated,
     discoverFilterExpanded: _ui.discoverFilterExpandedNotifier.value,
   );
@@ -514,7 +519,7 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
       _isReaderMode ||
       (_errorMessage == null && isReaderChapterUri(_currentUri));
 
-  bool get _showIosBack =>
+  bool get _enableIosBackGesture =>
       Theme.of(context).platform == TargetPlatform.iOS &&
       (_tabSessionStore.depth(_nav.selectedIndex) > 1 || _isReaderRoute);
 
@@ -597,43 +602,18 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
               right: 0,
               child: DesktopFloatingWindowControls(),
             ),
-          if (_showIosBack) ...[
-            if (isReaderRoute)
-              Positioned(
-                top: 4,
-                left: 8,
-                child: SafeArea(
-                  right: false,
-                  bottom: false,
-                  child: AnimatedOpacity(
-                    opacity: _shell.isReaderExitTransitionActive ? 0 : 1,
-                    duration: _readerExitFadeDuration,
-                    curve: Curves.easeOutCubic,
-                    child: IgnorePointer(
-                      ignoring: _shell.isReaderExitTransitionActive,
-                      child: Material(
-                        color: Colors.black38,
-                        shape: const CircleBorder(),
-                        child: BackButton(
-                          color: Colors.white,
-                          onPressed: _handleBackNavigation,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+          if (_enableIosBackGesture)
             IosBackGesture(
               key: ValueKey((_nav.selectedIndex, _currentEntry.routeKey)),
               canSwipe: () {
                 if (!_isReaderMode) return true;
                 final reader = _ui.readerScreenKey.currentState;
                 return !_shell.isReaderExitTransitionActive &&
+                    reader?.commentFocus.hasFocus != true &&
                     reader?.controller.isZoomGestureLocked != true;
               },
               onBack: _handleBackNavigation,
             ),
-          ],
         ],
       ),
     );
