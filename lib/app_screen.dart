@@ -244,10 +244,10 @@ class _AppScreenState extends State<AppScreen> with WidgetsBindingObserver {
       session: _services.session,
       pageRepository: _pageRepository,
       invalidateNavigation: () {
-        _navigationRepairer = ReaderNavigationRepairer();
         for (int index = 0; index < appDestinations.length; index += 1) {
           _abandonCurrentRequest(index, phase: 'logout');
         }
+        _invalidateSessionPages();
       },
       clearPlatformCookies: _clearPlatformCookies,
     );

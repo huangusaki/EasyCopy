@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'dart:isolate';
 
 import 'package:http/http.dart' as http;
 import 'package:reader/config/app_config.dart';
@@ -73,17 +72,11 @@ class SiteHtmlPageLoader {
         loadDetailChapterResults: _loadDetailChapterResults,
       );
     }
-    // 详情页外的 HTML 解析移到后台 isolate。
-    final Uri responseUri = response.uri;
-    final String responseBody = response.body;
-    final SiteHtmlPageParser parser = _parser;
     final Stopwatch parseStopwatch = Stopwatch()..start();
-    final SitePage page = await Isolate.run(() {
-      return parser.parsePage(responseUri, responseBody);
-    });
+    final SitePage page = await _parser.parsePage(response.uri, response.body);
     perfLog(
       '[parse] off-main ${parseStopwatch.elapsedMilliseconds}ms '
-      'type=${page.type.name} path=${responseUri.path}',
+      'type=${page.type.name} path=${response.uri.path}',
     );
     return page;
   }

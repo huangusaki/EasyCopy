@@ -45,7 +45,7 @@ jobs:
             ~/.cargo/registry/index/
             ~/.cargo/registry/cache/
             ~/.cargo/git/db/
-          key: ${{ runner.os }}-cargo-windows-release-${{ hashFiles('pubspec.lock') }}
+          key: ${{ runner.os }}-cargo-windows-release-${{ hashFiles('pubspec.lock', 'rust/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-windows-release-
 

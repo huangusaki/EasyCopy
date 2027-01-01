@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart' show PointerSignalEvent;
 import 'package:flutter/widgets.dart';
 
 class ReaderPinchZoomDetector extends StatefulWidget {
@@ -6,6 +7,7 @@ class ReaderPinchZoomDetector extends StatefulWidget {
     required this.onPinchStart,
     required this.onPinchUpdate,
     required this.onPinchEnd,
+    required this.onPointerSignal,
     super.key,
   });
 
@@ -13,6 +15,7 @@ class ReaderPinchZoomDetector extends StatefulWidget {
   final VoidCallback onPinchStart;
   final ValueChanged<double> onPinchUpdate;
   final VoidCallback onPinchEnd;
+  final ValueChanged<PointerSignalEvent> onPointerSignal;
 
   @override
   State<ReaderPinchZoomDetector> createState() =>
@@ -64,6 +67,7 @@ class _ReaderPinchZoomDetectorState extends State<ReaderPinchZoomDetector> {
   Widget build(BuildContext context) {
     return Listener(
       behavior: HitTestBehavior.translucent,
+      onPointerSignal: widget.onPointerSignal,
       onPointerDown: _handlePointerDown,
       onPointerMove: _handlePointerMove,
       onPointerUp: _handlePointerEnd,

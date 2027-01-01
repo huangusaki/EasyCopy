@@ -328,6 +328,9 @@ extension _AppScreenWebviewPipeline on _AppScreenState {
     try {
       await _syncHostCookies();
       await _ensureDownloadWebViewAttached();
+      if (!NetworkTransportManager.instance.allowsWebView()) {
+        throw StateError('当前网络模式无法使用系统网页加载章节。');
+      }
       // 重新挂载期间可能收到上次导航的回调，发起本次请求时再接收结果。
       final load = (
         id: ++_web.nextDownloadId,

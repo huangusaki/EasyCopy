@@ -2,12 +2,12 @@ import 'dart:convert';
 import 'dart:isolate';
 import 'dart:typed_data';
 
-import 'package:html/dom.dart' as dom;
-import 'package:html/parser.dart' as html_parser;
 import 'package:pointycastle/export.dart';
 import 'package:reader/config/app_config.dart';
 import 'package:reader/models/page_models.dart';
+import 'package:reader/services/host_manager.dart';
 import 'package:reader/services/js_literal_utils.dart';
+import 'package:reader/services/native_engine.dart';
 import 'package:reader/services/site_html_rules.dart';
 import 'package:reader/services/site_json_utils.dart';
 
@@ -39,10 +39,6 @@ class DetailChapterRequest {
   final String dnt;
 }
 
-Future<dom.Document> _parseDetailDocument(String html) =>
-    Isolate.run(() => html_parser.parse(html));
-
-// 与 WebView 注入脚本共享站点 DOM 约定，选择器变更需同步。
 class SiteHtmlPageParser {
   const SiteHtmlPageParser();
 
@@ -56,395 +52,121 @@ class SiteHtmlPageParser {
     String html, {
     DetailChapterResultsLoader? loadDetailChapterResults,
   }) async {
-    final Uri normalizedUri = AppConfig.rewriteToCurrentHost(uri);
-    final dom.Document document = loadDetailChapterResults == null
-        ? html_parser.parse(html)
-        : await _parseDetailDocument(html);
-    final SitePageType pageType = _detectPageType(normalizedUri, document);
-
-    switch (pageType) {
-      case SitePageType.home:
-        return _buildHomePage(normalizedUri, document);
-      case SitePageType.discover:
-        return _buildDiscoverPage(normalizedUri, document);
-      case SitePageType.rank:
-        return _buildRankPage(normalizedUri, document);
-      case SitePageType.detail:
-        return _buildDetailPage(
-          normalizedUri,
-          html,
-          document,
-          loadDetailChapterResults: loadDetailChapterResults,
-        );
-      case SitePageType.reader:
-        return _buildReaderPage(normalizedUri, html, document);
-      case SitePageType.profile:
-      case SitePageType.unknown:
-        throw SiteHtmlPageParseException(
-          '当前 HTML loader 不支持解析此页面：${normalizedUri.path}',
-        );
-    }
-  }
-
-  SitePageType _detectPageType(Uri uri, dom.Document document) {
-    final String path = uri.path.toLowerCase();
-    if (path.contains('/chapter/')) {
-      return SitePageType.reader;
-    }
-    if (document.querySelector(SiteHtmlRules.detail) != null) {
-      return SitePageType.detail;
-    }
-    if (document.querySelector(SiteHtmlRules.rank) != null) {
-      return SitePageType.rank;
-    }
-    if (document.querySelector(SiteHtmlRules.discover) != null ||
-        SiteHtmlRules.discoverPaths.any(path.startsWith)) {
-      return SitePageType.discover;
-    }
-    if (document.querySelector(SiteHtmlRules.home) != null || path == '/') {
-      return SitePageType.home;
-    }
-    if (path.startsWith('/web/login') || path.startsWith('/person')) {
-      return SitePageType.profile;
-    }
-    return SitePageType.unknown;
-  }
-
-  HomePageData _buildHomePage(Uri uri, dom.Document document) {
-    final List<ComicSectionData> sections =
-        _querySelectorAll(document, '.index-all-icon')
-            .map((dom.Element header) {
-              final String title = _queryText(
-                header,
-                '.index-all-icon-left-txt',
-              );
-              final String sectionHref = _linkUrl(
-                uri,
-                _querySelector(header, '.index-all-icon-right a'),
-              );
-              if (title.isEmpty || title.contains('排行榜')) {
-                return null;
-              }
-              if (!shouldRetainHomeSection(title: title, href: sectionHref)) {
-                return null;
-              }
-
-              final dom.Element? container = header.parent;
-              if (container == null) {
-                return null;
-              }
-              final int headerIndex = container.children.indexOf(header);
-              if (headerIndex < 0) {
-                return null;
-              }
-
-              dom.Element? row;
-              for (final dom.Element sibling in container.children.skip(
-                headerIndex + 1,
-              )) {
-                if (sibling.classes.contains('row')) {
-                  row = sibling;
-                  break;
-                }
-              }
-              if (row == null) {
-                return null;
-              }
-
-              final List<ComicCardData> items = _collectComicCards(
-                row,
-                uri,
-                'a[href*="/comic/"]',
-              );
-              if (items.isEmpty) {
-                return null;
-              }
-
-              return ComicSectionData(
-                title: title,
-                href: sectionHref,
-                items: items,
-              );
-            })
-            .whereType<ComicSectionData>()
-            .toList(growable: false);
-
-    return HomePageData(title: '首页', uri: uri.toString(), sections: sections);
-  }
-
-  DiscoverPageData _buildDiscoverPage(Uri uri, dom.Document document) {
-    List<ComicCardData> items = _collectComicCards(
-      document,
-      uri,
-      SiteHtmlRules.discoverCards,
+    final (page, request) = await _parseHtml(
+      AppConfig.rewriteToCurrentHost(uri),
+      html,
+      loadDetailChapterResults != null,
     );
-    if (items.isEmpty) {
-      items = _discoverItemsFromInlineList(document);
-    }
-    final dom.Element? pager = document.querySelector('.page-all');
-    final totalLabels = _querySelectorAll(pager, '.page-total');
-
-    return DiscoverPageData(
-      title: _pageTitle(document),
-      uri: uri.toString(),
-      filters: _collectFilterGroups(document, uri),
-      items: items,
-      pager: PagerData(
-        currentLabel: _queryText(pager, '.page-all-item.active a'),
-        totalLabel: _text(totalLabels.lastOrNull),
-        prevHref: _linkUrl(
-          uri,
-          _querySelector(pager, '.prev a') ??
-              _querySelector(pager, '.prev-all a'),
-        ),
-        nextHref: _linkUrl(
-          uri,
-          _querySelector(pager, '.next a') ??
-              _querySelector(pager, '.next-all a'),
-        ),
-      ),
-    );
-  }
-
-  RankPageData _buildRankPage(Uri uri, dom.Document document) {
-    final List<RankEntryData> items = _uniqueBy<RankEntryData>(
-      _querySelectorAll(document, '.ranking-all-box').map((dom.Element card) {
-        final dom.Element? coverAnchor = _querySelector(
-          card,
-          'a[href*="/comic/"]',
-        );
-        final String href = _linkUrl(uri, coverAnchor);
-        final titleElement = _querySelector(card, '.threeLines');
-        final titleAttr = _attr(titleElement, 'title');
-        final title = titleAttr.isNotEmpty ? titleAttr : _text(titleElement);
-        if (title.isEmpty || href.isEmpty) {
-          return null;
-        }
-
-        String trend = 'stable';
-        final dom.Element? trendElement = _querySelector(card, '.update-icon');
-        if (trendElement != null) {
-          if (trendElement.classes.contains('up')) {
-            trend = 'up';
-          } else if (trendElement.classes.contains('end')) {
-            trend = 'down';
-          }
-        }
-
-        return RankEntryData(
-          rankLabel: _queryText(card, '.ranking-all-icon'),
-          title: title,
-          authors: _queryText(card, '.oneLines'),
-          heat: _queryText(card, '.update span'),
-          trend: trend,
-          coverUrl: _imageUrl(uri, _querySelector(card, 'img')),
-          href: href,
-        );
-      }).whereType<RankEntryData>(),
-      (RankEntryData item) => item.href,
-    );
-
-    final title = _queryText(document, '.ranking-box-title span');
-    return RankPageData(
-      title: title.isNotEmpty ? title : _pageTitle(document),
-      uri: uri.toString(),
-      categories: _collectFilterGroups(document, uri)
-          .expand((FilterGroupData group) => group.options)
-          .toList(growable: false),
-      periods: _querySelectorAll(document, '.rankingTime a')
-          .map((dom.Element anchor) {
-            final String label = _text(anchor);
-            final String href = _linkUrl(uri, anchor);
-            if (label.isEmpty || href.isEmpty) {
-              return null;
-            }
-            return LinkAction(
-              label: label,
-              href: href,
-              active: anchor.classes.contains('active'),
-            );
-          })
-          .whereType<LinkAction>()
-          .toList(growable: false),
-      items: items,
-    );
-  }
-
-  ReaderPageData _buildReaderPage(Uri uri, String html, dom.Document document) {
-    final String headerText = _queryText(document, 'h4.header');
-    final String pageTitle = _pageTitle(document);
-    final headerParts = _mapText(headerText.split('/'));
-    final titleParts = _mapText(pageTitle.split('-'));
-    final String contentKey = _scriptStringValue(html, 'contentKey');
-    final String cct = _scriptStringValue(html, 'cct');
-
-    List<String> imageUrls = const <String>[];
-    if (contentKey.isNotEmpty && cct.isNotEmpty) {
+    if (page is! DetailPageData) return page;
+    if (request != null && loadDetailChapterResults != null) {
       try {
-        imageUrls = parseEncryptedReaderImageUrls(
-          uri,
-          contentKey: contentKey,
-          cct: cct,
+        final parsed = await parseEncryptedDetailChaptersAsync(
+          pageUri: request.pageUri,
+          slug: request.slug,
+          ccz: request.ccz,
+          encryptedResults: await loadDetailChapterResults(request),
         );
-      } catch (_) {
-        imageUrls = const <String>[];
-      }
-    }
-    if (imageUrls.isEmpty) {
-      imageUrls = _collectReaderImageUrlsFromDom(document, uri);
-    }
-    if (imageUrls.isEmpty) {
-      throw SiteHtmlPageParseException('阅读页图片解析失败：${uri.path}');
-    }
-
-    final String comicTitle = headerParts.isNotEmpty
-        ? headerParts.first
-        : titleParts.isNotEmpty
-        ? titleParts.first
-        : pageTitle;
-    final String chapterTitle = headerParts.length > 1
-        ? headerParts.skip(1).join('/')
-        : titleParts.length > 1
-        ? titleParts.skip(1).join(' - ')
-        : '';
-
-    final String progressLabel = _queryText(
-      document,
-      '.comicContent-footer-txt span',
-    );
-    return ReaderPageData(
-      title: headerText.isNotEmpty ? headerText : pageTitle,
-      uri: uri.toString(),
-      comicTitle: comicTitle,
-      chapterTitle: chapterTitle,
-      progressLabel: progressLabel,
-      imageUrls: imageUrls,
-      prevHref: _linkUrl(
-        uri,
-        _querySelector(
-          document,
-          '.comicContent-prev:not(.index):not(.list) a[href]',
-        ),
-      ),
-      nextHref: _linkUrl(
-        uri,
-        _querySelector(document, '.comicContent-next a[href]'),
-      ),
-      catalogHref: _linkUrl(
-        uri,
-        _querySelector(document, '.comicContent-prev.list a[href]'),
-      ),
-    );
-  }
-
-  Future<DetailPageData> _buildDetailPage(
-    Uri uri,
-    String html,
-    dom.Document document, {
-    DetailChapterResultsLoader? loadDetailChapterResults,
-  }) async {
-    final List<dom.Element> infoRows = _querySelectorAll(
-      document,
-      '.comicParticulars-title-right li',
-    );
-    final dom.Element? collectButton = _querySelector(
-      document,
-      '.comicParticulars-botton.collect',
-    );
-    final String collectText = _text(collectButton);
-    final String comicId = extractJsCallStringArg(
-      _attr(collectButton, 'onclick'),
-      'collect',
-    );
-    final dom.Element? authorRow = _rowByPrefix(infoRows, '作者');
-
-    List<ChapterGroupData> chapterGroups = const <ChapterGroupData>[];
-    List<ChapterData> chapters = const <ChapterData>[];
-
-    if (loadDetailChapterResults != null) {
-      final DetailChapterRequest? request = _buildDetailChapterRequest(
-        uri,
-        html,
-        document,
-      );
-      if (request != null) {
-        try {
-          final ParsedDetailChapters parsed =
-              await parseEncryptedDetailChaptersAsync(
-                pageUri: request.pageUri,
-                slug: request.slug,
-                ccz: request.ccz,
-                encryptedResults: await loadDetailChapterResults(request),
-              );
-          chapterGroups = parsed.chapterGroups;
-          chapters = parsed.chapters;
-        } catch (_) {
-          chapterGroups = const <ChapterGroupData>[];
-          chapters = const <ChapterData>[];
+        if (parsed.chapters.isNotEmpty) {
+          return page.copyWith(
+            chapterGroups: parsed.chapterGroups,
+            chapters: parsed.chapters,
+          );
         }
+      } catch (_) {
+        // The HTML may already include a usable copy of the chapter list.
       }
     }
-
-    if (chapterGroups.isEmpty && chapters.isEmpty) {
-      chapterGroups = _parseChapterGroupsFromDom(document, uri);
-      chapters = _flattenChapters(chapterGroups);
-      if (chapters.isEmpty) {
-        chapters = _collectChapterLinks(document, uri);
-      }
-    }
-
-    if (chapterGroups.isEmpty && chapters.isEmpty) {
+    if (page.chapterGroups.isEmpty && page.chapters.isEmpty) {
       throw SiteHtmlPageParseException('详情页章节解析失败：${uri.path}');
     }
+    return page;
+  }
 
-    final title = _attr(_querySelector(document, 'h6[title]'), 'title');
-    final authors = _querySelectorAll(authorRow ?? document, 'a');
-    return DetailPageData(
-      title: title.isNotEmpty ? title : _pageTitle(document),
-      uri: uri.toString(),
-      coverUrl: _imageUrl(
-        uri,
-        _querySelector(document, '.comicParticulars-left-img img'),
-      ),
-      aliases: _infoValue(infoRows, '別名'),
-      authors: authors
-          .map(_text)
-          .where((label) => label.isNotEmpty)
-          .join(' / '),
-      authorLinks: _collectLinks(uri, authors),
-      updatedAt: _infoValue(infoRows, '最後更新'),
-      status: _infoValue(infoRows, '狀態'),
-      summary: _queryText(document, '.intro'),
-      tags: _collectLinks(
-        uri,
-        _querySelectorAll(document, '.comicParticulars-tag a'),
-        tags: true,
-      ),
-      comicId: comicId,
-      isCollected:
-          collectText.isNotEmpty &&
-          !collectText.contains('加入書架') &&
-          !collectText.contains('加入书架'),
-      startReadingHref: _linkUrl(
-        uri,
-        _querySelector(document, '.comicParticulars-botton[href*="/chapter/"]'),
-      ),
-      chapterGroups: chapterGroups,
-      chapters: chapters,
-    );
+  // Parse the DOM, script literals and page model together off the UI isolate.
+  // Only the caller holds the network callback used by the detail endpoint.
+  Future<(SitePage, DetailChapterRequest?)> _parseHtml(
+    Uri uri,
+    String html,
+    bool loadChapters,
+  ) {
+    final urls = AppConfig.hostManager.uriResolver;
+    return Isolate.run(() {
+      final Map<String, Object?> payload;
+      try {
+        payload = NativeEngine.parsePage(html, {
+          'uri': uri.toString(),
+          'activeHost': urls.base.host,
+          'allowedHosts': urls.allowedHosts.toList(),
+          'rules': siteHtmlRules,
+        });
+      } on FormatException catch (error) {
+        throw SiteHtmlPageParseException(error.message);
+      }
+
+      switch (payload['type']) {
+        case 'reader':
+          final contentKey = _scriptStringValue(html, 'contentKey');
+          final cct = _scriptStringValue(html, 'cct');
+          if (contentKey.isNotEmpty && cct.isNotEmpty) {
+            try {
+              payload['imageUrls'] = parseEncryptedReaderImageUrls(
+                uri,
+                urls: urls,
+                contentKey: contentKey,
+                cct: cct,
+              );
+            } catch (_) {
+              // Keep the images extracted from the DOM.
+            }
+          }
+          final page = ReaderPageData.fromJson(payload);
+          if (page.imageUrls.isEmpty) {
+            throw SiteHtmlPageParseException('阅读页图片解析失败：${uri.path}');
+          }
+          return (page, null);
+        case 'detail':
+          payload['comicId'] = extractJsCallStringArg(
+            payload['collectAction'] as String,
+            'collect',
+          );
+          final page = DetailPageData.fromJson(payload);
+          final request = loadChapters
+              ? _buildDetailChapterRequest(uri, html, payload['dnt'] as String)
+              : null;
+          return (
+            page.chapters.isNotEmpty
+                ? page
+                : page.copyWith(chapters: _flattenChapters(page.chapterGroups)),
+            request,
+          );
+        case 'discover':
+          final page = DiscoverPageData.fromJson(payload);
+          final inlineList = payload['inlineList'] as String?;
+          if (inlineList != null && inlineList.isNotEmpty) {
+            return (
+              page.copyWith(
+                items: _discoverItemsFromInlineList(inlineList, urls.base),
+              ),
+              null,
+            );
+          }
+          return (page, null);
+        default:
+          return (SitePage.fromJson(payload), null);
+      }
+    });
   }
 
   DetailChapterRequest? _buildDetailChapterRequest(
     Uri uri,
     String html,
-    dom.Document document,
+    String dnt,
   ) {
     final List<String> segments = uri.pathSegments;
     if (segments.length < 2 || segments.first != 'comic') {
       return null;
     }
     final String slug = _cleanText(segments[1]);
-    final String dnt = _attr(document.querySelector('#dnt'), 'value');
     final String ccz = _scriptStringValue(html, 'ccz');
     if (slug.isEmpty || dnt.isEmpty || ccz.isEmpty) {
       return null;
@@ -454,6 +176,7 @@ class SiteHtmlPageParser {
 
   List<String> parseEncryptedReaderImageUrls(
     Uri uri, {
+    required SiteUriResolver urls,
     required String contentKey,
     required String cct,
   }) {
@@ -475,10 +198,7 @@ class SiteHtmlPageParser {
         if (rawUrl.isEmpty) {
           return '';
         }
-        return AppConfig.resolveNavigationUri(
-          rawUrl,
-          currentUri: uri,
-        ).toString();
+        return urls.resolve(rawUrl, currentUri: uri).toString();
       }),
     );
     if (imageUrls.isEmpty) {
@@ -569,208 +289,7 @@ class SiteHtmlPageParser {
     );
   }
 
-  List<ChapterGroupData> _parseChapterGroupsFromDom(
-    dom.Document document,
-    Uri uri,
-  ) {
-    bool isLikelyChapterGroupLabel(String label) {
-      final String normalized = _cleanText(label).replaceAll(' ', '');
-      return normalized.endsWith('話') ||
-          const [
-            '全部',
-            '番外',
-            '單話',
-            '单话',
-            '卷',
-            '單行本',
-            '单行本',
-          ].any(normalized.contains);
-    }
-
-    String normalizeTarget(String value) {
-      final String normalized = _cleanText(value);
-      if (normalized.isEmpty) {
-        return '';
-      }
-      if (normalized.startsWith('#')) {
-        return normalized;
-      }
-      if (normalized.contains('/') ||
-          normalized.contains(':') ||
-          normalized.contains('?')) {
-        return '';
-      }
-      return '#$normalized';
-    }
-
-    List<String> controlTargets(dom.Element node) {
-      return _uniqueStrings(<String>[
-        normalizeTarget(_attr(node, 'href')),
-        normalizeTarget(_attr(node, 'data-target')),
-        normalizeTarget(_attr(node, 'data-bs-target')),
-        normalizeTarget(_attr(node, 'aria-controls')),
-      ]);
-    }
-
-    final List<_ChapterGroupControl> controls = _uniqueBy<_ChapterGroupControl>(
-      _querySelectorAll(
-            document,
-            '.nav-tabs a, .nav-tabs button, a[data-toggle="tab"], '
-            'button[data-toggle="tab"], a[data-bs-toggle="tab"], '
-            'button[data-bs-toggle="tab"], [role="tab"]',
-          )
-          .asMap()
-          .entries
-          .map((MapEntry<int, dom.Element> entry) {
-            final dom.Element control = entry.value;
-            final label = _text(control);
-            return _ChapterGroupControl(
-              label: label.isNotEmpty ? label : '列表 ${entry.key + 1}',
-              targets: controlTargets(control),
-            );
-          })
-          .where((control) {
-            return control.targets.isNotEmpty ||
-                isLikelyChapterGroupLabel(control.label);
-          }),
-      (_ChapterGroupControl control) =>
-          '${control.label}::${control.targets.join('|')}',
-    );
-
-    final List<_ChapterGroupPane> panes =
-        _querySelectorAll(document, '.tab-pane, .tab-content [role="tabpanel"]')
-            .asMap()
-            .entries
-            .map((MapEntry<int, dom.Element> entry) {
-              final dom.Element pane = entry.value;
-              return _ChapterGroupPane(
-                target: normalizeTarget(_attr(pane, 'id')),
-                labelledBy: normalizeTarget(_attr(pane, 'aria-labelledby')),
-                chapters: _collectChapterLinks(pane, uri),
-                index: entry.key,
-              );
-            })
-            .where((pane) {
-              return pane.chapters.isNotEmpty ||
-                  pane.target.isNotEmpty ||
-                  pane.labelledBy.isNotEmpty;
-            })
-            .toList(growable: false);
-
-    final Set<int> consumedPaneIndices = <int>{};
-    final List<ChapterGroupData> groups = <ChapterGroupData>[];
-    int sequentialPaneIndex = 0;
-
-    for (final _ChapterGroupControl control in controls) {
-      final pane = panes.where((candidate) {
-        if (control.targets.isEmpty) {
-          return candidate.index >= sequentialPaneIndex &&
-              !consumedPaneIndices.contains(candidate.index);
-        }
-        return control.targets.contains(candidate.target) ||
-            control.targets.contains(candidate.labelledBy);
-      }).firstOrNull;
-      if (pane == null && !isLikelyChapterGroupLabel(control.label)) {
-        continue;
-      }
-      if (pane != null) {
-        consumedPaneIndices.add(pane.index);
-        sequentialPaneIndex = pane.index + 1;
-      }
-      groups.add(
-        ChapterGroupData(
-          label: control.label,
-          chapters: pane?.chapters ?? const <ChapterData>[],
-        ),
-      );
-    }
-
-    for (final _ChapterGroupPane pane in panes) {
-      if (consumedPaneIndices.contains(pane.index) || pane.chapters.isEmpty) {
-        continue;
-      }
-      groups.add(
-        ChapterGroupData(
-          label: '列表 ${pane.index + 1}',
-          chapters: pane.chapters,
-        ),
-      );
-    }
-
-    return _uniqueBy<ChapterGroupData>(groups, (group) {
-      final firstHref = group.chapters.firstOrNull?.href ?? '';
-      return '${group.label}::$firstHref';
-    });
-  }
-
-  List<ComicCardData> _collectComicCards(
-    Object root,
-    Uri uri,
-    String selector,
-  ) {
-    return _uniqueBy<ComicCardData>(
-      _querySelectorAll(root, selector)
-          .map((dom.Element anchor) => _buildComicCard(uri, anchor))
-          .whereType<ComicCardData>(),
-      (ComicCardData item) => item.href,
-    );
-  }
-
-  ComicCardData? _buildComicCard(Uri uri, dom.Element anchor) {
-    final dom.Element container =
-        _findAncestorWithAnyClass(anchor, <String>[
-          'exemptComic_Item',
-          'dailyRecommendation-box',
-          'col-auto',
-          'topThree',
-          'carousel-item',
-        ]) ??
-        anchor.parent ??
-        anchor;
-    String title = _attr(_querySelector(container, '[title]'), 'title');
-    if (title.isEmpty) {
-      title = _firstNonempty(
-        const [
-          '.edit-txt',
-          '.twoLines',
-          '.dailyRecommendation-txt',
-          '.threeLines',
-        ].map((selector) => _queryText(container, selector)),
-        orElse: () => _text(anchor),
-      );
-    }
-    final String href = _linkUrl(uri, anchor);
-    if (title.isEmpty || href.isEmpty) {
-      return null;
-    }
-    return ComicCardData(
-      title: title,
-      subtitle: _firstNonempty(
-        const [
-          '.exemptComicItem-txt-span',
-          '.dailyRecommendation-span',
-          '.oneLines',
-        ].map((selector) => _queryText(container, selector)),
-      ),
-      secondaryText: _queryText(container, '.update span'),
-      coverUrl: _imageUrl(uri, _querySelector(container, 'img')),
-      href: href,
-      authorLinks: _collectLinks(
-        uri,
-        _querySelectorAll(container, 'a[href*="/author/"]'),
-      ),
-    );
-  }
-
-  List<ComicCardData> _discoverItemsFromInlineList(dom.Document document) {
-    final String rawList = _attr(
-      _querySelector(document, '.exemptComicList .exemptComic-box'),
-      'list',
-    );
-    if (rawList.isEmpty) {
-      return const <ComicCardData>[];
-    }
-
+  List<ComicCardData> _discoverItemsFromInlineList(String rawList, Uri base) {
     final Object? decoded;
     try {
       decoded = parseJavaScriptLiteral(rawList);
@@ -802,7 +321,7 @@ class SiteHtmlPageParser {
                     ? directHref
                     : authorPath.isEmpty
                     ? ''
-                    : AppConfig.resolvePath('/author/$authorPath').toString();
+                    : base.resolve('/author/$authorPath').toString();
                 return LinkAction(label: label, href: href);
               })
               .where((LinkAction author) {
@@ -819,7 +338,7 @@ class SiteHtmlPageParser {
             title: title,
             subtitle: subtitle,
             coverUrl: _stringValue(item['cover']),
-            href: AppConfig.resolvePath('/comic/$pathWord').toString(),
+            href: base.resolve('/comic/$pathWord').toString(),
             authorLinks: authorLinks,
           );
         })
@@ -836,25 +355,4 @@ class ParsedDetailChapters {
 
   final List<ChapterGroupData> chapterGroups;
   final List<ChapterData> chapters;
-}
-
-class _ChapterGroupControl {
-  const _ChapterGroupControl({required this.label, required this.targets});
-
-  final String label;
-  final List<String> targets;
-}
-
-class _ChapterGroupPane {
-  const _ChapterGroupPane({
-    required this.target,
-    required this.labelledBy,
-    required this.chapters,
-    required this.index,
-  });
-
-  final String target;
-  final String labelledBy;
-  final List<ChapterData> chapters;
-  final int index;
 }

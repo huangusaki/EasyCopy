@@ -125,8 +125,10 @@ class DesktopWebViewEnvironment {
           ..sort();
     final String additionalArguments = <String>[
       if (customProxy != null) '--proxy-server=$customProxy',
-      if (customProxy == null &&
-          networkPrefs.mode != NetworkConnectionMode.tcpOnly) ...<String>[
+      if (networkPrefs.mode == NetworkConnectionMode.tcpOnly) ...[
+        '--no-proxy-server',
+        '--disable-quic',
+      ] else if (customProxy == null) ...<String>[
         '--enable-quic',
         if (quicOrigins.isNotEmpty)
           '--origin-to-force-quic-on=${quicOrigins.join(',')}',

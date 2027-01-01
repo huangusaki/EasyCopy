@@ -1,12 +1,16 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:reader/config/app_config.dart';
 import 'package:reader/models/network_preferences.dart';
 import 'package:reader/utils/platform_capabilities.dart';
+
+part 'system_proxy_resolver/windows.dart';
 
 /// 系统代理存在但当前不受支持或配置无效（例如 iOS PAC 自动代理）。
 class SystemProxyConfigurationException implements Exception {
@@ -27,6 +31,7 @@ class SystemProxyConfig {
     this.httpProxy,
     this.httpsProxy,
     this.allProxy,
+    this.autoConfigUrl,
     this.error,
     this.bypassPatterns = const <String>[],
   });
@@ -36,6 +41,7 @@ class SystemProxyConfig {
   final String? httpProxy;
   final String? httpsProxy;
   final String? allProxy;
+  final String? autoConfigUrl;
   final String? error;
   final List<String> bypassPatterns;
 
@@ -54,6 +60,9 @@ class SystemProxyConfig {
   /// 返回对指定 URI 生效的代理 URL；若命中 bypass 列表或无代理返回 null。
   String? proxyForUri(Uri uri) {
     if (error != null) throw SystemProxyConfigurationException(error!);
+    if (autoConfigUrl != null) {
+      throw const SystemProxyConfigurationException('系统代理脚本尚未解析。');
+    }
     if (!hasProxy) {
       return null;
     }
@@ -130,6 +139,7 @@ class SystemProxyConfig {
         other.httpProxy == httpProxy &&
         other.httpsProxy == httpsProxy &&
         other.allProxy == allProxy &&
+        other.autoConfigUrl == autoConfigUrl &&
         other.error == error &&
         listEquals(other.bypassPatterns, bypassPatterns);
   }
@@ -139,6 +149,7 @@ class SystemProxyConfig {
     httpProxy,
     httpsProxy,
     allProxy,
+    autoConfigUrl,
     error,
     Object.hashAll(bypassPatterns),
   );
@@ -157,97 +168,150 @@ class SystemProxyResolver {
     Duration cacheTtl = const Duration(seconds: 5),
     DateTime Function()? now,
     @visibleForTesting bool? isIOS,
+    @visibleForTesting Future<SendPort> Function()? windowsWorkerStarter,
   }) : _detector = detector,
        _cacheTtl = cacheTtl,
        _now = now ?? DateTime.now,
-       _isIOS = isIOS;
+       _isIOS = isIOS,
+       _windows = _WindowsProxy(starter: windowsWorkerStarter);
 
   static final SystemProxyResolver instance = SystemProxyResolver();
 
   static const MethodChannel _platformChannel = MethodChannel(
     'easy_copy/reader_platform/methods',
   );
-  static const int _maxIosCacheEntries = 64;
+  static const int _maxTargetEntries = 64;
 
   final SystemProxyDetector? _detector;
   final Duration _cacheTtl;
   final DateTime Function() _now;
   final bool? _isIOS;
+  final _WindowsProxy _windows;
 
   SystemProxyConfig _cached = SystemProxyConfig.none;
+  SystemProxyConfig? _siteProxy;
   DateTime? _cachedAt;
   Future<SystemProxyConfig>? _pending;
   final Map<String, ({SystemProxyConfig config, DateTime checkedAt})>
-  _iosCache = <String, ({SystemProxyConfig config, DateTime checkedAt})>{};
-  final Map<String, Future<SystemProxyConfig>> _iosPending =
+  _targetCache = <String, ({SystemProxyConfig config, DateTime checkedAt})>{};
+  final Map<String, Future<SystemProxyConfig>> _targetPending =
       <String, Future<SystemProxyConfig>>{};
 
-  SystemProxyConfig get lastKnown => _cached;
+  SystemProxyConfig get lastKnown => _siteProxy ?? _cached;
 
   void invalidate() {
     _cachedAt = null;
-    _iosCache.clear();
-    _iosPending.clear();
+    _cached = SystemProxyConfig.none;
+    _pending = null;
+    _windows.close();
+    _clearTargets();
   }
 
-  Future<SystemProxyConfig> resolve({bool forceRefresh = false, Uri? target}) {
+  void _clearTargets() {
+    _siteProxy = null;
+    _targetCache.clear();
+    _targetPending.clear();
+  }
+
+  Future<SystemProxyConfig> resolve({
+    bool forceRefresh = false,
+    Uri? target,
+  }) async {
     if ((_isIOS ?? Platform.isIOS) && _detector == null) {
-      return _resolveIosCached(
+      return _resolveTarget(
         target ?? AppConfig.baseUri,
         forceRefresh: forceRefresh,
       );
     }
+    final settings = await _loadSettings(forceRefresh: forceRefresh);
+    final script = settings.autoConfigUrl;
+    if (script == null) return settings;
+    return _resolveTarget(
+      target ?? AppConfig.baseUri,
+      forceRefresh: forceRefresh,
+      script: script,
+    );
+  }
+
+  Future<SystemProxyConfig> _loadSettings({bool forceRefresh = false}) {
+    if (forceRefresh) {
+      _cachedAt = null;
+      _pending = null;
+    }
     final DateTime? checkedAt = _cachedAt;
-    if (!forceRefresh &&
-        checkedAt != null &&
-        _now().difference(checkedAt) < _cacheTtl) {
+    if (checkedAt != null && _now().difference(checkedAt) < _cacheTtl) {
       return Future<SystemProxyConfig>.value(_cached);
     }
-    return _pending ??= _detect().whenComplete(() => _pending = null);
+    final existing = _pending;
+    if (existing != null) return existing;
+    late final Future<SystemProxyConfig> pending;
+    pending = _detect()
+        .then<SystemProxyConfig>((settings) {
+          if (!identical(_pending, pending)) {
+            return _loadSettings();
+          }
+          if (settings != _cached) _clearTargets();
+          _cached = settings;
+          _cachedAt = _now();
+          return settings;
+        })
+        .whenComplete(() {
+          if (identical(_pending, pending)) {
+            _pending = null;
+          }
+        });
+    return _pending = pending;
   }
 
-  static String _iosCacheKey(Uri uri) {
-    final String scheme = uri.scheme.toLowerCase();
-    final String host = uri.host.toLowerCase();
-    final int port = uri.hasPort ? uri.port : (scheme == 'https' ? 443 : 80);
-    return '$scheme://$host:$port';
-  }
-
-  Future<SystemProxyConfig> _resolveIosCached(
+  Future<SystemProxyConfig> _resolveTarget(
     Uri uri, {
     required bool forceRefresh,
+    String? script,
   }) {
-    final String key = _iosCacheKey(uri);
+    // WinHTTP hides HTTPS paths from PAC. Plain HTTP rules can depend on path and query.
+    final key = script != null && uri.scheme == 'http'
+        ? uri.removeFragment().toString()
+        : uri.origin;
+    final cached = _targetCache.remove(key);
     if (!forceRefresh) {
-      final cached = _iosCache[key];
       if (cached != null && _now().difference(cached.checkedAt) < _cacheTtl) {
+        _targetCache[key] = cached;
         return Future<SystemProxyConfig>.value(cached.config);
       }
-      final existing = _iosPending[key];
+      final existing = _targetPending[key];
       if (existing != null) {
         return existing;
       }
-    } else {
-      _iosCache.remove(key);
     }
     late final Future<SystemProxyConfig> pending;
-    pending = _resolveIos(uri)
+    final lookup = script == null
+        ? _resolveIos(uri)
+        : _windows.resolveScript(script, uri);
+    pending = lookup
         .then<SystemProxyConfig>((result) {
           // 刷新或切网后，先发后到的查询也要使用最新结果。
-          if (!identical(_iosPending[key], pending)) {
+          if (!identical(_targetPending[key], pending)) {
             return resolve(target: uri);
           }
-          if (_iosCache.length >= _maxIosCacheEntries) _iosCache.clear();
-          _iosCache[key] = (config: result, checkedAt: _now());
-          if (key == _iosCacheKey(AppConfig.baseUri)) _cached = result;
+          final now = _now();
+          if (_targetCache.length >= _maxTargetEntries) {
+            _targetCache.removeWhere(
+              (_, value) => now.difference(value.checkedAt) >= _cacheTtl,
+            );
+            if (_targetCache.length >= _maxTargetEntries) {
+              _targetCache.remove(_targetCache.keys.first);
+            }
+          }
+          _targetCache[key] = (config: result, checkedAt: now);
+          if (uri.origin == AppConfig.baseUri.origin) _siteProxy = result;
           return result;
         })
         .whenComplete(() {
-          if (identical(_iosPending[key], pending)) {
-            _iosPending.remove(key);
+          if (identical(_targetPending[key], pending)) {
+            _targetPending.remove(key);
           }
         });
-    return _iosPending[key] = pending;
+    return _targetPending[key] = pending;
   }
 
   Future<SystemProxyConfig> _resolveIos(Uri uri) async {
@@ -267,23 +331,16 @@ class SystemProxyResolver {
 
   Future<SystemProxyConfig> _detect() async {
     try {
-      final SystemProxyConfig detected = _detector != null
-          ? await _detector()
-          : await _detectPlatformProxy();
-      _cached = detected;
-      _cachedAt = _now();
-      return detected;
+      return await (_detector ?? _detectPlatformProxy)();
     } catch (_) {
-      _cached = SystemProxyConfig.none;
-      _cachedAt = _now();
-      return SystemProxyConfig.none;
+      return const SystemProxyConfig(error: '无法读取系统代理，请检查网络设置。');
     }
   }
 
   Future<SystemProxyConfig> _detectPlatformProxy() async {
     if (!kIsWeb && Platform.isWindows) {
-      final SystemProxyConfig winProxy = _readWindowsSystemProxy();
-      if (winProxy.hasProxy) {
+      final SystemProxyConfig winProxy = _WindowsProxy.settings();
+      if (winProxy != SystemProxyConfig.none) {
         return winProxy;
       }
     } else if (!kIsWeb && Platform.isAndroid) {
@@ -380,10 +437,15 @@ class SystemProxyResolver {
   static SystemProxyConfig parseWindowsProxyString(
     String rawProxy, {
     String rawBypass = '',
+    String autoConfigUrl = '',
   }) {
+    // 自动检测开关本身不代表有代理。仅指定脚本且没有可用手动代理时，禁止回落到直连。
+    final fallback = autoConfigUrl.trim().isEmpty
+        ? SystemProxyConfig.none
+        : SystemProxyConfig(autoConfigUrl: autoConfigUrl.trim());
     final String trimmed = rawProxy.trim();
     if (trimmed.isEmpty) {
-      return SystemProxyConfig.none;
+      return fallback;
     }
     final List<String> bypass = rawBypass
         .split(RegExp(r'[;,\s]+'))
@@ -392,16 +454,18 @@ class SystemProxyResolver {
         .toList(growable: false);
 
     if (!trimmed.contains('=')) {
-      final String? normalized = NetworkPreferences.normalizeProxyUrl(trimmed);
-      if (normalized == null) {
-        return SystemProxyConfig.none;
+      // WinHTTP returns an ordered list of bare endpoints for multiple PROXY entries.
+      for (final endpoint in trimmed.split(RegExp(r'[;\s]+'))) {
+        final normalized = NetworkPreferences.normalizeProxyUrl(endpoint);
+        if (normalized == null) continue;
+        return SystemProxyConfig(
+          httpProxy: normalized,
+          httpsProxy: normalized,
+          allProxy: normalized,
+          bypassPatterns: bypass,
+        );
       }
-      return SystemProxyConfig(
-        httpProxy: normalized,
-        httpsProxy: normalized,
-        allProxy: normalized,
-        bypassPatterns: bypass,
-      );
+      return fallback;
     }
 
     String? httpProxy;
@@ -428,6 +492,9 @@ class SystemProxyResolver {
         socksProxy = NetworkPreferences.normalizeProxyUrl(candidate);
       }
     }
+    if (httpProxy == null && httpsProxy == null && socksProxy == null) {
+      return fallback;
+    }
     return SystemProxyConfig(
       httpProxy: httpProxy ?? socksProxy,
       httpsProxy: httpsProxy ?? httpProxy ?? socksProxy,
@@ -435,97 +502,4 @@ class SystemProxyResolver {
       bypassPatterns: bypass,
     );
   }
-
-  static SystemProxyConfig _readWindowsSystemProxy() {
-    try {
-      final ffi.DynamicLibrary winhttp = ffi.DynamicLibrary.open('winhttp.dll');
-      final ffi.DynamicLibrary kernel32 = ffi.DynamicLibrary.open(
-        'kernel32.dll',
-      );
-      final _WinHttpGetIeProxyDart getProxy = winhttp
-          .lookupFunction<_WinHttpGetIeProxyNative, _WinHttpGetIeProxyDart>(
-            'WinHttpGetIEProxyConfigForCurrentUser',
-          );
-      final _GlobalAllocDart globalAlloc = kernel32
-          .lookupFunction<_GlobalAllocNative, _GlobalAllocDart>('GlobalAlloc');
-      final _GlobalFreeDart globalFree = kernel32
-          .lookupFunction<_GlobalFreeNative, _GlobalFreeDart>('GlobalFree');
-
-      const int gptr = 0x0040;
-      final ffi.Pointer<_WinHttpCurrentUserIeProxyConfig> configPtr =
-          globalAlloc(
-            gptr,
-            ffi.sizeOf<_WinHttpCurrentUserIeProxyConfig>(),
-          ).cast<_WinHttpCurrentUserIeProxyConfig>();
-      if (configPtr == ffi.nullptr) {
-        return SystemProxyConfig.none;
-      }
-      try {
-        final int ok = getProxy(configPtr);
-        final _WinHttpCurrentUserIeProxyConfig config = configPtr.ref;
-        try {
-          if (ok == 0) {
-            return SystemProxyConfig.none;
-          }
-          final String proxyRaw = _readUtf16String(config.lpszProxy);
-          final String bypassRaw = _readUtf16String(config.lpszProxyBypass);
-          return parseWindowsProxyString(proxyRaw, rawBypass: bypassRaw);
-        } finally {
-          if (config.lpszAutoConfigUrl != ffi.nullptr) {
-            globalFree(config.lpszAutoConfigUrl.cast<ffi.Void>());
-          }
-          if (config.lpszProxy != ffi.nullptr) {
-            globalFree(config.lpszProxy.cast<ffi.Void>());
-          }
-          if (config.lpszProxyBypass != ffi.nullptr) {
-            globalFree(config.lpszProxyBypass.cast<ffi.Void>());
-          }
-        }
-      } finally {
-        globalFree(configPtr.cast<ffi.Void>());
-      }
-    } catch (_) {
-      return SystemProxyConfig.none;
-    }
-  }
-
-  static String _readUtf16String(ffi.Pointer<ffi.Uint16> ptr) {
-    if (ptr == ffi.nullptr) {
-      return '';
-    }
-    const int maxLength = 4096;
-    final List<int> units = <int>[];
-    for (int index = 0; index < maxLength; index += 1) {
-      final int unit = ptr[index];
-      if (unit == 0) {
-        break;
-      }
-      units.add(unit);
-    }
-    return String.fromCharCodes(units);
-  }
 }
-
-final class _WinHttpCurrentUserIeProxyConfig extends ffi.Struct {
-  @ffi.Int32()
-  external int fAutoDetect;
-
-  external ffi.Pointer<ffi.Uint16> lpszAutoConfigUrl;
-
-  external ffi.Pointer<ffi.Uint16> lpszProxy;
-
-  external ffi.Pointer<ffi.Uint16> lpszProxyBypass;
-}
-
-typedef _WinHttpGetIeProxyNative =
-    ffi.Int32 Function(ffi.Pointer<_WinHttpCurrentUserIeProxyConfig>);
-typedef _WinHttpGetIeProxyDart =
-    int Function(ffi.Pointer<_WinHttpCurrentUserIeProxyConfig>);
-
-typedef _GlobalAllocNative =
-    ffi.Pointer<ffi.Void> Function(ffi.Uint32, ffi.IntPtr);
-typedef _GlobalAllocDart = ffi.Pointer<ffi.Void> Function(int, int);
-
-typedef _GlobalFreeNative =
-    ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Void>);
-typedef _GlobalFreeDart = ffi.Pointer<ffi.Void> Function(ffi.Pointer<ffi.Void>);

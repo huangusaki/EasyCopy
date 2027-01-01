@@ -4,6 +4,17 @@ import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
 import 'package:reader/utils/platform_capabilities.dart';
 
+enum ComicArchiveFormat {
+  zip('application/zip'),
+  cbz('application/vnd.comicbook+zip');
+
+  const ComicArchiveFormat(this.mimeType);
+
+  final String mimeType;
+  String get label => name.toUpperCase();
+  String fileName(String title) => '$title.$name';
+}
+
 class PickedComicArchive {
   const PickedComicArchive({
     required this.path,
@@ -39,10 +50,6 @@ class ComicArchiveFiles {
     // CBZ 没有通用的系统类型，文件内容交给 ComicArchive.inspect 校验。
     uniformTypeIdentifiers: <String>['public.data'],
   );
-  static const XTypeGroup _zip = XTypeGroup(
-    label: 'ZIP 压缩包',
-    extensions: <String>['zip'],
-  );
 
   static Future<PickedComicArchive?> pick() async {
     if (Platform.isAndroid) {
@@ -69,10 +76,11 @@ class ComicArchiveFiles {
     );
   }
 
-  static Future<bool> save(String sourcePath, String suggestedName) async {
-    final String name = suggestedName.toLowerCase().endsWith('.zip')
-        ? suggestedName
-        : '$suggestedName.zip';
+  static Future<bool> save(
+    String sourcePath,
+    String title,
+    ComicArchiveFormat format,
+  ) async {
     if (Platform.isIOS) {
       // 文档选择器以源文件名作为默认导出名称。
       return await PlatformCapabilities.iosChannel.invokeMethod<bool>(
@@ -81,19 +89,23 @@ class ComicArchiveFiles {
           ) ==
           true;
     }
+    final name = format.fileName(title);
     if (Platform.isAndroid) {
       return (await _channel.invokeMethod<bool>('save', <String, String>{
         'sourcePath': sourcePath,
         'suggestedName': name,
+        'mimeType': format.mimeType,
       }))!;
     }
 
     final FileSaveLocation? location = await getSaveLocation(
       suggestedName: name,
-      acceptedTypeGroups: const <XTypeGroup>[_zip],
+      acceptedTypeGroups: [
+        XTypeGroup(label: '${format.label} 压缩包', extensions: [format.name]),
+      ],
     );
     if (location == null) return false;
-    await XFile(sourcePath, mimeType: 'application/zip').saveTo(location.path);
+    await XFile(sourcePath, mimeType: format.mimeType).saveTo(location.path);
     return true;
   }
 }

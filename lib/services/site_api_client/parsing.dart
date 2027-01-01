@@ -202,7 +202,10 @@ extension _SiteApiParsing on SiteApiClient {
     );
   }
 
-  List<Map<String, Object?>> _extractList(Map<String, Object?> source) {
+  List<Map<String, Object?>> _extractList(
+    Map<String, Object?> source, {
+    bool requireList = false,
+  }) {
     for (final key in const [
       'list',
       'items',
@@ -214,12 +217,15 @@ extension _SiteApiParsing on SiteApiClient {
     ]) {
       final nested = source[key];
       if (nested is List) {
-        return nested
+        final items = nested
             .whereType<Map>()
             .map(asStringKeyMap)
             .toList(growable: false);
+        if (requireList && items.length != nested.length) break;
+        return items;
       }
     }
+    if (requireList) throw SiteApiException('列表数据格式异常。');
     return const <Map<String, Object?>>[];
   }
 

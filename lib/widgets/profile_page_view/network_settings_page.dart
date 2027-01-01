@@ -86,54 +86,62 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
 
   late NetworkPreferences _preferences = widget.initialPreferences;
   late NetworkConnectionMode _selectedMode = widget.initialPreferences.mode;
-  late final TextEditingController _proxyController = TextEditingController(
-    text: _preferences.customProxyUrl,
-  );
+  final _proxyController = TextEditingController();
+  final _credentialsController = TextEditingController();
   late final TextEditingController _dohController = TextEditingController(
     text: _preferences.effectiveDohUrl,
   );
   bool _isRefreshingStatus = false;
+  bool _showProxyCredentials = false;
+  String? _savedCredentialAddress;
 
   @override
   void initState() {
     super.initState();
+    _setProxy(_preferences.customProxyUrl);
     unawaited(_refreshSystemProxyStatus(clearProtocols: false));
   }
 
   @override
   void dispose() {
     _proxyController.dispose();
+    _credentialsController.dispose();
     _dohController.dispose();
     super.dispose();
   }
 
-  Future<void> _commit(
+  Future<bool> _commit(
     NetworkPreferences next, {
     String? notice,
     TopNoticeTone tone = TopNoticeTone.success,
   }) async {
-    if (next == _preferences) {
-      if (notice != null) _showNotice(notice, tone: tone);
-      return;
+    if (next != _preferences) {
+      try {
+        await widget.onChanged(next);
+      } catch (_) {
+        if (!mounted) return false;
+        if (next.mode != NetworkConnectionMode.customProxy) {
+          setState(() => _selectedMode = _preferences.mode);
+        }
+        _showNotice('网络设置保存失败，请重试', tone: TopNoticeTone.error);
+        return false;
+      }
+      if (!mounted) return false;
+      setState(() => _preferences = next);
     }
-    setState(() => _preferences = next);
-    await widget.onChanged(next);
-    if (mounted && notice != null) {
-      _showNotice(notice, tone: tone);
-    }
+    if (notice != null) _showNotice(notice, tone: tone);
+    return true;
   }
 
   Future<void> _refreshSystemProxyStatus({bool clearProtocols = true}) async {
     if (_isRefreshingStatus) return;
     setState(() => _isRefreshingStatus = true);
     try {
-      if (clearProtocols) {
-        await NetworkTransportManager.instance.refreshNetworkEnvironment();
-        if (mounted) {
-          _showNotice('已重置协议缓存并刷新系统代理', tone: TopNoticeTone.success);
-        }
-      } else {
-        await SystemProxyResolver.instance.resolve(forceRefresh: true);
+      await NetworkTransportManager.instance.refreshNetworkEnvironment(
+        clearProtocols: clearProtocols,
+      );
+      if (clearProtocols && mounted) {
+        _showNotice('已刷新网络状态', tone: TopNoticeTone.success);
       }
     } finally {
       if (mounted) {
@@ -143,21 +151,84 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
   }
 
   Future<void> _selectMode(NetworkConnectionMode mode) async {
-    setState(() => _selectedMode = mode);
+    setState(() {
+      _selectedMode = mode;
+      _showProxyCredentials = false;
+    });
     if (mode == NetworkConnectionMode.customProxy) {
-      final String typed = _proxyController.text.trim();
-      final String? normalized = NetworkPreferences.normalizeProxyUrl(typed);
+      final String? normalized = _normalizedProxy;
       if (normalized == null) {
         // 尚未填写有效代理地址时仅平滑展开配置面板，不提前切换全局模式。
         return;
       }
-      _proxyController.text = normalized;
+      _setProxy(normalized);
       await _commit(
         _preferences.copyWith(mode: mode, customProxyUrl: normalized),
       );
       return;
     }
     await _commit(_preferences.copyWith(mode: mode));
+  }
+
+  String _formatCredentials(ProxyCredentials credentials) =>
+      credentials.password.isEmpty
+      ? credentials.username
+      : '${credentials.username}:${credentials.password}';
+
+  void _setProxy(String url) {
+    final credentials = NetworkPreferences.extractProxyCredentials(url);
+    _credentialsController.text = credentials == null
+        ? ''
+        : _formatCredentials(credentials);
+    _proxyController.text = credentials == null
+        ? url
+        : (NetworkPreferences.stripProxyCredentials(url) ?? url);
+    _savedCredentialAddress = credentials == null
+        ? null
+        : _proxyController.text;
+    _showProxyCredentials = false;
+  }
+
+  // Accept credentials inline, then leave the cursor in the address field.
+  void _editProxyAddress(String text) {
+    final at = text.lastIndexOf('@');
+    if (at < 0) {
+      // Editing a saved endpoint must not silently send its secret to another host.
+      if (text.isEmpty ||
+          (_savedCredentialAddress != null &&
+              text != _savedCredentialAddress)) {
+        _credentialsController.clear();
+        _savedCredentialAddress = null;
+      }
+      return;
+    }
+    final scheme = text.indexOf('://');
+    final start = scheme < 0 ? 0 : scheme + 3;
+    if (at < start) return;
+    _savedCredentialAddress = null;
+    final parsedCredentials = NetworkPreferences.extractProxyCredentials(text);
+    _credentialsController.text = parsedCredentials == null
+        ? text.substring(start, at)
+        : _formatCredentials(parsedCredentials);
+    _showProxyCredentials = false;
+    final address = text.replaceRange(start, at + 1, '');
+    _proxyController.value = TextEditingValue(
+      text: address,
+      selection: TextSelection.collapsed(offset: address.length),
+    );
+  }
+
+  String? get _normalizedProxy {
+    final address = NetworkPreferences.normalizeProxyUrl(_proxyController.text);
+    if (address == null) return null;
+    final rawCredentials = _credentialsController.text;
+    if (rawCredentials.isEmpty) return address;
+    final sep = rawCredentials.indexOf(':');
+    final credentials = ProxyCredentials(
+      username: sep < 0 ? rawCredentials : rawCredentials.substring(0, sep),
+      password: sep < 0 ? '' : rawCredentials.substring(sep + 1),
+    );
+    return NetworkPreferences.applyProxyCredentials(address, credentials);
   }
 
   void _applyProxySchemePrefix(String scheme) {
@@ -171,11 +242,11 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
       text: nextText,
       selection: TextSelection.collapsed(offset: nextText.length),
     );
+    _editProxyAddress(nextText);
   }
 
   Future<void> _saveCustomProxy() async {
-    final String raw = _proxyController.text.trim();
-    final String? normalized = NetworkPreferences.normalizeProxyUrl(raw);
+    final String? normalized = _normalizedProxy;
     if (normalized == null) {
       _showNotice(
         '代理格式无效，示例：http://127.0.0.1:7890 或 socks5://127.0.0.1:10808',
@@ -183,16 +254,19 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
       );
       return;
     }
-    _proxyController.text = normalized;
-    setState(() => _selectedMode = NetworkConnectionMode.customProxy);
-    await _commit(
+    setState(() => _setProxy(normalized));
+    final saved = await _commit(
       _preferences.copyWith(
         mode: NetworkConnectionMode.customProxy,
         customProxyUrl: normalized,
       ),
-      notice: DesktopWebViewEnvironment.instance.hasProxyMismatch
-          ? '已保存自定义代理（Windows 网页登录需重启应用后生效）'
+    );
+    if (!saved) return;
+    _showNotice(
+      DesktopWebViewEnvironment.instance.hasProxyMismatch
+          ? '代理已保存，网页登录需重启应用'
           : '已保存自定义代理',
+      tone: TopNoticeTone.success,
     );
   }
 
@@ -354,8 +428,11 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
           builder: (BuildContext context, Widget? _) {
             final String currentHost = widget.hostManager?.currentHost ?? '';
             final systemProxy = transport.lastKnownSystemProxy;
-            final sysProxyLabel =
-                systemProxy.primaryDisplayUrl ?? systemProxy.error ?? '未检测到';
+            final sysProxyLabel = switch (_preferences.mode) {
+              NetworkConnectionMode.auto || NetworkConnectionMode.systemProxy =>
+                systemProxy.primaryDisplayUrl ?? systemProxy.error ?? '未检测到',
+              _ => '未使用',
+            };
             final List<MapEntry<String, List<String>>> overrideEntries =
                 _preferences.hostIpOverrides.entries.toList(growable: false);
 
@@ -532,7 +609,7 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
               ),
               const SizedBox(width: 8),
               IconButton.filledTonal(
-                tooltip: '重置协议缓存并刷新系统代理',
+                tooltip: '刷新网络状态',
                 onPressed: _isRefreshingStatus
                     ? null
                     : () => _refreshSystemProxyStatus(),
@@ -578,6 +655,69 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
           if (activeBadges.isNotEmpty) ...<Widget>[
             const SizedBox(height: 12),
             Wrap(spacing: 8, runSpacing: 8, children: activeBadges),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildProxyField() {
+    return ValueListenableBuilder(
+      valueListenable: _proxyController,
+      builder: (context, value, _) => Column(
+        children: [
+          TextField(
+            controller: _proxyController,
+            enableSuggestions: false,
+            autocorrect: false,
+            decoration: InputDecoration(
+              labelText: '代理地址',
+              hintText: 'http://127.0.0.1:7890',
+              prefixIcon: const Icon(Icons.hub_outlined),
+              suffixIcon: value.text.isEmpty
+                  ? null
+                  : IconButton(
+                      tooltip: '清空',
+                      onPressed: () {
+                        _savedCredentialAddress = null;
+                        _showProxyCredentials = false;
+                        _credentialsController.clear();
+                        _proxyController.clear();
+                      },
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                    ),
+            ),
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.done,
+            onChanged: _editProxyAddress,
+            onSubmitted: (_) => _saveCustomProxy(),
+          ),
+          if (_credentialsController.text.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            TextField(
+              controller: _credentialsController,
+              obscureText: !_showProxyCredentials,
+              enableSuggestions: false,
+              autocorrect: false,
+              decoration: InputDecoration(
+                labelText: '账号和密码',
+                hintText: '用户名:密码',
+                prefixIcon: const Icon(Icons.lock_outline_rounded),
+                suffixIcon: IconButton(
+                  tooltip: _showProxyCredentials ? '隐藏' : '显示',
+                  icon: Icon(
+                    _showProxyCredentials
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    size: 18,
+                  ),
+                  onPressed: () => setState(
+                    () => _showProxyCredentials = !_showProxyCredentials,
+                  ),
+                ),
+              ),
+              onSubmitted: (_) => _saveCustomProxy(),
+            ),
           ],
         ],
       ),
@@ -683,40 +823,7 @@ class _NetworkSettingsPageState extends State<_NetworkSettingsPage> {
                               ],
                             ),
                             const SizedBox(height: 10),
-                            ValueListenableBuilder<TextEditingValue>(
-                              valueListenable: _proxyController,
-                              builder:
-                                  (
-                                    BuildContext context,
-                                    TextEditingValue value,
-                                    Widget? _,
-                                  ) {
-                                    return TextField(
-                                      controller: _proxyController,
-                                      decoration: InputDecoration(
-                                        labelText: '代理地址',
-                                        hintText: 'http://127.0.0.1:7890',
-                                        prefixIcon: const Icon(
-                                          Icons.hub_outlined,
-                                        ),
-                                        suffixIcon: value.text.isEmpty
-                                            ? null
-                                            : IconButton(
-                                                tooltip: '清空',
-                                                onPressed:
-                                                    _proxyController.clear,
-                                                icon: const Icon(
-                                                  Icons.close_rounded,
-                                                  size: 18,
-                                                ),
-                                              ),
-                                      ),
-                                      keyboardType: TextInputType.url,
-                                      textInputAction: TextInputAction.done,
-                                      onSubmitted: (_) => _saveCustomProxy(),
-                                    );
-                                  },
-                            ),
+                            _buildProxyField(),
                             const SizedBox(height: 12),
                             Row(
                               children: <Widget>[

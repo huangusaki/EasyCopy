@@ -1,19 +1,18 @@
-// Site selectors and labels interpreted by both package:html and the live DOM.
-class SiteHtmlRules {
-  static const detail = '.comicParticulars-title';
-  static const rank = '.ranking-box';
-  static const discover =
-      '.exemptComicList, .correlationList .exemptComic_Item';
-  static const home = '.content-box .swiperList, .comicRank';
-  static const discoverCards =
-      '.exemptComic-box a[href*="/comic/"], .correlationList a[href*="/comic/"]';
-  static const discoverPaths = [
+// Keep Rust's HTML parser and the injected WebView script on the same rules.
+const siteHtmlRules = <String, Object>{
+  'detail': '.comicParticulars-title',
+  'rank': '.ranking-box',
+  'discover': '.exemptComicList, .correlationList .exemptComic_Item',
+  'home': '.content-box .swiperList, .comicRank',
+  'discoverCards':
+      '.exemptComic-box a[href*="/comic/"], .correlationList a[href*="/comic/"]',
+  'discoverPaths': [
     '/comics',
     '/filter',
     '/search',
     '/recommend',
     '/newest',
     '/author',
-  ];
-  static const startReading = ['開始閱讀', '开始阅读'];
-}
+  ],
+  'startReading': ['開始閱讀', '开始阅读'],
+};

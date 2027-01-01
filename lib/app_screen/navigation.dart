@@ -15,6 +15,15 @@ extension _AppScreenNavigation on _AppScreenState {
 
   String? get _errorMessage => _currentEntry.errorMessage;
 
+  void _invalidateSessionPages({PrimaryTabRouteEntry? visibleOfflineEntry}) {
+    _navigationRepairer = ReaderNavigationRepairer();
+    _setStateIfMounted(
+      () => _tabSessionStore.invalidateSessionPages(
+        visibleOfflineEntry: visibleOfflineEntry,
+      ),
+    );
+  }
+
   void _handleBlockedContentChanged() {
     if (!mounted) {
       return;

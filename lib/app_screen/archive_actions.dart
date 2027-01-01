@@ -59,7 +59,10 @@ extension _AppScreenArchiveActions on _AppScreenState {
     }
   }
 
-  Future<void> _exportComicArchive(CachedComicLibraryEntry comic) async {
+  Future<void> _exportComicArchive(
+    CachedComicLibraryEntry comic,
+    ComicArchiveFormat format,
+  ) async {
     if (_archiveDialogOpen) return;
     _archiveDialogOpen = true;
     Directory? temporary;
@@ -68,8 +71,8 @@ extension _AppScreenArchiveActions on _AppScreenState {
       final name = _services.downloadService.comicDirectoryPath(
         comic.comicTitle,
       );
-      final outputName = Platform.isIOS ? name : 'comic';
-      final String outputPath = '${temporary.path}/$outputName.zip';
+      final outputName = format.fileName(Platform.isIOS ? name : 'comic');
+      final String outputPath = '${temporary.path}/$outputName';
       if (!mounted) return;
       await runComicArchiveOperation(
         context,
@@ -85,7 +88,7 @@ extension _AppScreenArchiveActions on _AppScreenState {
             ),
       );
       if (!mounted) return;
-      if (await ComicArchiveFiles.save(outputPath, '$name.zip') && mounted) {
+      if (await ComicArchiveFiles.save(outputPath, name, format) && mounted) {
         _showNotice('导出完成');
       }
     } on ComicArchiveCancelled {

@@ -17,7 +17,8 @@ class _CachedLibrarySection extends StatefulWidget {
   final bool canExport;
   final ValueChanged<CachedComicLibraryEntry> onOpenCachedComic;
   final ValueChanged<CachedComicLibraryEntry> onDeleteCachedComic;
-  final ValueChanged<CachedComicLibraryEntry> onExportComic;
+  final void Function(CachedComicLibraryEntry, ComicArchiveFormat)
+  onExportComic;
 
   @override
   State<_CachedLibrarySection> createState() => _CachedLibrarySectionState();
@@ -72,7 +73,7 @@ class _CachedLibrarySectionState extends State<_CachedLibrarySection> {
                 onTap: () => widget.onOpenCachedComic(entry),
                 onDelete: () => widget.onDeleteCachedComic(entry),
                 onExport: widget.canExport
-                    ? () => widget.onExportComic(entry)
+                    ? (format) => widget.onExportComic(entry, format)
                     : null,
               ),
             );
@@ -105,8 +106,6 @@ class _CachedLibrarySectionState extends State<_CachedLibrarySection> {
   }
 }
 
-enum _CachedMenuAction { export, delete }
-
 class _CachedComicRow extends StatelessWidget {
   const _CachedComicRow({
     required this.entry,
@@ -118,7 +117,7 @@ class _CachedComicRow extends StatelessWidget {
   final CachedComicLibraryEntry entry;
   final VoidCallback onTap;
   final VoidCallback onDelete;
-  final VoidCallback? onExport;
+  final ValueChanged<ComicArchiveFormat>? onExport;
 
   @override
   Widget build(BuildContext context) {
@@ -178,29 +177,21 @@ class _CachedComicRow extends StatelessWidget {
                   ],
                 ),
               ),
-              PopupMenuButton<_CachedMenuAction>(
+              PopupMenuButton<VoidCallback>(
                 tooltip: '更多操作',
-                onSelected: (_CachedMenuAction action) {
-                  switch (action) {
-                    case _CachedMenuAction.export:
-                      onExport?.call();
-                    case _CachedMenuAction.delete:
-                      onDelete();
-                  }
-                },
-                itemBuilder: (BuildContext context) {
-                  return <PopupMenuEntry<_CachedMenuAction>>[
-                    PopupMenuItem<_CachedMenuAction>(
-                      value: _CachedMenuAction.export,
+                onSelected: (action) => action(),
+                itemBuilder: (context) => [
+                  for (final format in ComicArchiveFormat.values)
+                    PopupMenuItem<VoidCallback>(
+                      value: () => onExport?.call(format),
                       enabled: onExport != null,
-                      child: const Text('导出 ZIP'),
+                      child: Text('导出 ${format.label}'),
                     ),
-                    const PopupMenuItem<_CachedMenuAction>(
-                      value: _CachedMenuAction.delete,
-                      child: Text('删除本地缓存'),
-                    ),
-                  ];
-                },
+                  PopupMenuItem<VoidCallback>(
+                    value: onDelete,
+                    child: const Text('删除本地缓存'),
+                  ),
+                ],
               ),
             ],
           ),

@@ -368,6 +368,7 @@ extension ComicCacheDetailsOps on ComicDownloadService {
         );
         final paths = await _cacheFilePaths(
           root,
+          storageKey: storageKey,
           relativePath: comicDirectory,
           comicKey: comicKey,
           listedEntries: entries,

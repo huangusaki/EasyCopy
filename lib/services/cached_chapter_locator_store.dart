@@ -263,6 +263,56 @@ class CachedChapterLocatorStore {
     return [for (final row in rows) row['storage_key'] as String];
   }
 
+  Future<Set<String>> pendingImports(String key) async {
+    await ensureInitialized();
+    final rows = await _database!.query(
+      'pending_imports',
+      columns: ['directory'],
+      where: 'storage_key=?',
+      whereArgs: [key],
+    );
+    return {for (final row in rows) row['directory'] as String};
+  }
+
+  // Windows supports simultaneous instances. Keep this lock outside the
+  // library so a directory can be removed while its lease is held.
+  Future<T> withImportLock<T>(String id, Future<T> Function() action) async {
+    if (!Platform.isWindows) return action();
+    final file = File('${(await _directoryProvider()).path}/$id.lock');
+    final handle = await file.open(mode: FileMode.append);
+    var locked = false;
+    try {
+      await handle.lock();
+      locked = true;
+      return await action();
+    } finally {
+      await handle.close();
+      if (locked) {
+        try {
+          await file.delete();
+        } on FileSystemException {
+          // Another instance may still own the lock file.
+        }
+      }
+    }
+  }
+
+  Future<void> beginImport(String key, String directory) async {
+    await ensureInitialized();
+    await _database!.insert('pending_imports', {
+      'storage_key': key,
+      'directory': directory,
+    });
+  }
+
+  Future<void> discardImport(String key, String directory) async {
+    await _database!.delete(
+      'pending_imports',
+      where: 'storage_key=? AND directory=?',
+      whereArgs: [key, directory],
+    );
+  }
+
   Future<List<Map<String, Object?>>?> readLibrary(String key) async {
     await ensureInitialized();
     return _database!.transaction((tx) async {
@@ -300,6 +350,7 @@ class CachedChapterLocatorStore {
     bool replaceLocators = false,
     Iterable<String> removedLocatorPaths = const [],
     Iterable<String> migratedStorageKeys = const [],
+    String? completedImport,
   }) async {
     await ensureInitialized();
     final batch = _database!.batch();
@@ -329,6 +380,13 @@ class CachedChapterLocatorStore {
       'storage_key': key,
       'ordered_keys': jsonEncode(order),
     }, conflictAlgorithm: sqflite.ConflictAlgorithm.replace);
+    if (completedImport != null) {
+      batch.delete(
+        'pending_imports',
+        where: 'storage_key=? AND directory=?',
+        whereArgs: [key, completedImport],
+      );
+    }
     for (final oldKey in migratedStorageKeys) {
       for (final table in [_tableName, 'library_comics', 'library_roots']) {
         batch.delete(table, where: 'storage_key=?', whereArgs: [oldKey]);
@@ -380,6 +438,9 @@ class CachedChapterLocatorStore {
           );
           await db.execute(
             'CREATE TABLE IF NOT EXISTS library_comics(storage_key TEXT NOT NULL,comic_key TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(storage_key,comic_key))',
+          );
+          await db.execute(
+            'CREATE TABLE IF NOT EXISTS pending_imports(storage_key TEXT NOT NULL,directory TEXT NOT NULL,PRIMARY KEY(storage_key,directory))',
           );
 
           await db.execute('''

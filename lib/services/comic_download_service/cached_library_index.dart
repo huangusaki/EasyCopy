@@ -27,6 +27,10 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       final (previousIndexedEntries, inDatabase) = await _readIndexRows(
         storageKey,
       );
+      final pendingImports = await _recoverArchiveImports(
+        storageState,
+        storageKey,
+      );
       final iosDefault =
           storageKey == DownloadStorageService.iosDefaultStorageKey;
       // The old SAF key omitted the selected relative root. Use it only for
@@ -73,6 +77,7 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       final List<Map<String, Object?>> manifests = await _loadLibraryManifests(
         root,
         stats: stats,
+        pendingImports: pendingImports,
       );
       final List<CachedComicLibraryEntry> comics = _buildLibraryFromManifests(
         manifests,
@@ -181,7 +186,12 @@ extension ComicCacheLibraryOps on ComicDownloadService {
           comics[i] = comics[i].copyWith(detailSnapshot: old.detailSnapshot);
         }
       }
-      if (complete) migrated.add(key);
+      // Pending imports are not represented in the committed chapter list.
+      // Retiring their root would orphan the recovery records.
+      if (complete &&
+          (await _cachedChapterLocatorStore.pendingImports(key)).isEmpty) {
+        migrated.add(key);
+      }
     }
     return migrated;
   }
@@ -189,6 +199,7 @@ extension ComicCacheLibraryOps on ComicDownloadService {
   Future<List<Map<String, Object?>>> _loadLibraryManifests(
     _ResolvedStorageRoot root, {
     required _LibraryScanStats stats,
+    required Set<String> pendingImports,
   }) async {
     final List<Map<String, Object?>> manifests = <Map<String, Object?>>[];
     stats.listCalls += 1;
@@ -199,7 +210,9 @@ extension ComicCacheLibraryOps on ComicDownloadService {
     );
 
     for (final DocumentTreeEntry comicEntry in comicEntries) {
-      if (!comicEntry.isDirectory || comicEntry.relativePath.trim().isEmpty) {
+      if (!comicEntry.isDirectory ||
+          comicEntry.relativePath.trim().isEmpty ||
+          pendingImports.contains(comicEntry.relativePath)) {
         continue;
       }
       stats.comicDirectoryCount++;
@@ -531,6 +544,7 @@ extension ComicCacheLibraryOps on ComicDownloadService {
     bool replaceLocators = false,
     Iterable<String> removedLocatorPaths = const [],
     Iterable<String> migratedStorageKeys = const [],
+    String? completedImport,
   }) async {
     // Preserve ordering separately so moving a newly downloaded comic to the
     // front never serializes the other comics and their chapters.
@@ -573,6 +587,7 @@ extension ComicCacheLibraryOps on ComicDownloadService {
       replaceLocators: replaceLocators,
       removedLocatorPaths: removedLocatorPaths,
       migratedStorageKeys: migratedStorageKeys,
+      completedImport: completedImport,
     );
     _rememberLibrary(storageKey, comics, inDatabase: true);
   }

@@ -54,13 +54,12 @@ import UIKit
     else { return nil }
 
     let scheme: String
-    switch type {
-    case kCFProxyTypeHTTP as String, kCFProxyTypeHTTPS as String:
+    if type == (kCFProxyTypeHTTP as String) || type == (kCFProxyTypeHTTPS as String) {
       // An HTTP proxy uses CONNECT for HTTPS destinations.
       scheme = "http"
-    case kCFProxyTypeSOCKS as String:
+    } else if type == (kCFProxyTypeSOCKS as String) {
       scheme = "socks5h"
-    default:
+    } else {
       return FlutterError(code: "proxy", message: "请改用手动代理", details: nil)
     }
     guard let host = proxy[kCFProxyHostNameKey as String] as? String,

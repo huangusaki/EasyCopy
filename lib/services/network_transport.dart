@@ -186,9 +186,14 @@ class NetworkTransportManager extends ChangeNotifier {
 
   bool get isNativeReady => _nativeInitialized && !_nativeUnavailable;
 
-  /// 当前是否强制要求走用户指定的自定义代理（用于禁止 WebView 等旁路静默绕过）。
-  bool get enforcesCustomProxy =>
-      _preferences.mode == NetworkConnectionMode.customProxy;
+  /// 移动端 WebView 只跟随系统；Windows 还可以指定代理或强制 TCP 直连。
+  bool allowsWebView({bool desktop = false}) => switch (_preferences.mode) {
+    NetworkConnectionMode.auto || NetworkConnectionMode.systemProxy => true,
+    NetworkConnectionMode.tcpOnly => desktop,
+    NetworkConnectionMode.customProxy =>
+      desktop && _preferences.hasValidCustomProxy,
+    NetworkConnectionMode.quicOnly => false,
+  };
 
   /// 返回某域名当前命中的直连协议（仅在直连自适应协商后有效）。
   TransportProtocol? protocolForHost(String host) {
@@ -262,18 +267,45 @@ class NetworkTransportManager extends ChangeNotifier {
   }
 
   /// 刷新系统代理检测并清空各域名协议协商缓存（例如切换 Wi-Fi / 蜂窝网络或手动重置）。
-  Future<SystemProxyConfig> refreshNetworkEnvironment() async {
-    _hostProtocols.clear();
-    _failedProtocols.clear();
-    _dnsResolver.clearCache();
-    _systemProxyResolver.invalidate();
-    final SystemProxyConfig config = await _systemProxyResolver.resolve();
+  Future<SystemProxyConfig> refreshNetworkEnvironment({
+    bool clearProtocols = true,
+  }) async {
+    if (clearProtocols) {
+      _hostProtocols.clear();
+      _failedProtocols.clear();
+      _dnsResolver.clearCache();
+      _systemProxyResolver.invalidate();
+    }
+    final config = switch (_preferences.mode) {
+      NetworkConnectionMode.auto || NetworkConnectionMode.systemProxy =>
+        await _systemProxyResolver.resolve(forceRefresh: !clearProtocols),
+      _ => SystemProxyConfig.none,
+    };
     notifyListeners();
     return config;
   }
 
-  /// 供 `HostManager` 等外部组件查询 IP 列表，保持与 Host 覆盖和 DoH 一致。
-  Future<List<String>> lookupAddresses(String host) {
+  Future<String?> _proxyForUri(Uri uri) async {
+    switch (_preferences.mode) {
+      case NetworkConnectionMode.customProxy:
+        final proxy = NetworkPreferences.normalizeProxyUrl(
+          _preferences.customProxyUrl,
+        );
+        if (proxy == null) throw http.ClientException('未配置有效的自定义代理地址。', uri);
+        return proxy;
+      case NetworkConnectionMode.auto:
+      case NetworkConnectionMode.systemProxy:
+        final proxy = await _systemProxyResolver.resolve(target: uri);
+        return proxy.proxyForUri(uri);
+      case NetworkConnectionMode.tcpOnly:
+      case NetworkConnectionMode.quicOnly:
+        return null;
+    }
+  }
+
+  /// 测速仅为直连站点生成 IP 签名，代理目标不向本机 DNS 或 DoH 查询。
+  Future<List<String>> lookupAddresses(String host) async {
+    if (await _proxyForUri(Uri.https(host, '/')) != null) return const [];
     return _dnsResolver.resolve(host);
   }
 
@@ -292,52 +324,19 @@ class NetworkTransportManager extends ChangeNotifier {
       maxRedirects: request.maxRedirects,
     );
 
-    final NetworkPreferences prefs = _preferences;
-    switch (prefs.mode) {
-      case NetworkConnectionMode.customProxy:
-        final String? proxyUrl = NetworkPreferences.normalizeProxyUrl(
-          prefs.customProxyUrl,
-        );
-        if (proxyUrl == null) {
-          throw http.ClientException('未配置有效的自定义代理地址。', prepared.url);
-        }
-        return _sendSingleManagedAttempt(
-          request: prepared,
-          protocol: TransportProtocol.tcp,
-          proxyUrl: proxyUrl,
-          abortTrigger: abortTrigger,
-        );
-      case NetworkConnectionMode.quicOnly:
-        return _sendSingleManagedAttempt(
-          request: prepared,
-          protocol: TransportProtocol.http3,
-          proxyUrl: null,
-          abortTrigger: abortTrigger,
-        );
-      case NetworkConnectionMode.tcpOnly:
-        return _sendSingleManagedAttempt(
-          request: prepared,
-          protocol: TransportProtocol.tcp,
-          proxyUrl: null,
-          abortTrigger: abortTrigger,
-        );
-      case NetworkConnectionMode.systemProxy:
-      case NetworkConnectionMode.auto:
-        final SystemProxyConfig sysProxy = await _systemProxyResolver.resolve(
-          target: prepared.url,
-        );
-        final String? proxyUrl = sysProxy.proxyForUri(prepared.url);
-        if (proxyUrl != null ||
-            prefs.mode == NetworkConnectionMode.systemProxy) {
-          return _sendSingleManagedAttempt(
-            request: prepared,
-            protocol: TransportProtocol.tcp,
-            proxyUrl: proxyUrl,
-            abortTrigger: abortTrigger,
-          );
-        }
-        return _sendDirectAdaptive(prepared, abortTrigger: abortTrigger);
+    final mode = _preferences.mode;
+    final proxyUrl = await _proxyForUri(prepared.url);
+    if (mode == NetworkConnectionMode.auto && proxyUrl == null) {
+      return _sendDirectAdaptive(prepared, abortTrigger: abortTrigger);
     }
+    return _sendSingleManagedAttempt(
+      request: prepared,
+      protocol: mode == NetworkConnectionMode.quicOnly
+          ? TransportProtocol.http3
+          : TransportProtocol.tcp,
+      proxyUrl: proxyUrl,
+      abortTrigger: abortTrigger,
+    );
   }
 
   /// 对单路非自适应请求同样施加统一的响应头超时和正文空闲超时，覆盖 HttpFileService 等未走 NetworkClient 的调用链。
@@ -978,6 +977,9 @@ class NetworkTransportManager extends ChangeNotifier {
 
     final bool nativeReady = await ensureInitialized();
     if (!nativeReady) {
+      if (protocol == TransportProtocol.http3) {
+        throw http.ClientException('无法使用 QUIC，请切换网络模式。', request.url);
+      }
       return _sendWithDartFallback(
         request,
         proxyUrl: proxyUrl,
@@ -1127,22 +1129,7 @@ class NetworkTransportManager extends ChangeNotifier {
 
   /// 专用 DoH 客户端：使用静态引导 IP 避免解析 DoH 服务器自身时循环回调。
   Future<Uint8List> _fetchDohPacket(Uri dohUri, Uint8List queryPacket) async {
-    String? proxyUrl;
-    if (_preferences.mode == NetworkConnectionMode.customProxy) {
-      proxyUrl = NetworkPreferences.normalizeProxyUrl(
-        _preferences.customProxyUrl,
-      );
-      if (proxyUrl == null) {
-        throw http.ClientException('未配置有效的自定义代理地址。', dohUri);
-      }
-    } else if (_preferences.mode == NetworkConnectionMode.auto ||
-        _preferences.mode == NetworkConnectionMode.systemProxy) {
-      final SystemProxyConfig sysProxy = await _systemProxyResolver.resolve(
-        target: dohUri,
-      );
-      proxyUrl = sysProxy.proxyForUri(dohUri);
-    }
-
+    final proxyUrl = await _proxyForUri(dohUri);
     final bool nativeReady = await ensureInitialized();
     if (!nativeReady) {
       final http.Client client = _resolveDartFallbackClient(proxyUrl, dohUri);
@@ -1274,7 +1261,7 @@ class NetworkTransportManager extends ChangeNotifier {
     }
     _ownedFallbackClient?.close();
     _ownedFallbackProxyUrl = null;
-    _ownedFallbackClient = http.Client();
+    _ownedFallbackClient = IOClient(HttpClient()..findProxy = (_) => 'DIRECT');
     return _ownedFallbackClient!;
   }
 

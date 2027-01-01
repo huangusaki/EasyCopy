@@ -3,17 +3,16 @@ part of '../app_screen.dart';
 extension _AppScreenBootstrapActions on _AppScreenState {
   Future<void> _restoreSessionAfterUnlock() async {
     if (!await _services.session.retryPendingRestore() || !mounted) return;
-    await _syncHostCookies();
-    if (!mounted) return;
-    _setStateIfMounted();
-    if (!_shell.bootstrapReady) return;
-    final bool shouldReloadDetail =
-        !_reachability.isOffline &&
-        AppConfig.isDetailCatalogUri(_currentUri) &&
-        !isLocalComic(_currentUri.toString());
-    if (isProfileUri(_currentUri) || shouldReloadDetail) {
-      await _reloadCurrentRoute(bypassCache: true);
+    _invalidateSessionPages(
+      visibleOfflineEntry: _reachability.isOffline ? _currentEntry : null,
+    );
+    final entry = _currentEntry;
+    if (!_shell.bootstrapReady ||
+        !entry.dependsOnSession ||
+        (_reachability.isOffline && entry.page != null)) {
+      return;
     }
+    await _reloadCurrentRoute(bypassCache: true);
   }
 
   void _handlePreferencesChanged() {

@@ -207,13 +207,16 @@ extension _AppScreenTabNavigation on _AppScreenState {
 
   Future<void> _toggleDetailCollection(DetailPageData page) {
     return _runExclusive(ShellAction.collection, () async {
+      if (!identical(_page, page)) return;
       final int sourceTabIndex = _nav.selectedIndex;
+      final sessionGeneration = _services.session.generation;
       final String routeKey = _tabSessionStore
           .currentEntry(sourceTabIndex)
           .routeKey;
       final PagePreparation preparation = _createPagePreparation(
         authScope: _authScopeForUri(Uri.parse(page.uri)),
         isRequestCurrent: () =>
+            _services.session.generation == sessionGeneration &&
             _tabSessionStore.currentEntry(sourceTabIndex).routeKey == routeKey,
       );
       if (!preparation.isCurrent) return;
@@ -304,11 +307,6 @@ extension _AppScreenTabNavigation on _AppScreenState {
         await _services.siteApiClient.acceptWebLogin(uri, result.cookies);
       } else {
         await _services.session.saveToken(token!, cookies: result.cookies);
-        try {
-          await _services.siteApiClient.loadUserInfo(forLogin: true);
-        } catch (_) {
-          // 原生登录已获站点确认，暂时无法查询用户信息时保留登录态。
-        }
       }
     } on SecureStorageException catch (error) {
       if (mounted) {
@@ -324,7 +322,15 @@ extension _AppScreenTabNavigation on _AppScreenState {
       return;
     }
     if (!mounted || !_sessionController.accepts(sessionGeneration)) return;
-    await _syncHostCookies();
+    _invalidateSessionPages();
+    if (result.webLoginUri == null) {
+      try {
+        await _services.siteApiClient.loadUserInfo(forLogin: true);
+      } catch (_) {
+        // 原生登录已获站点确认，暂时无法查询用户信息时保留登录态。
+      }
+    }
+    if (!mounted || !_sessionController.accepts(sessionGeneration)) return;
     await _loadUri(
       AppConfig.profileUri,
       bypassCache: true,
@@ -444,7 +450,10 @@ extension _AppScreenTabNavigation on _AppScreenState {
           page: entry.page,
           isAuthenticated: _services.session.isAuthenticated,
         );
-    if (!reset && entry.page != null && !refreshProfile) {
+    if (!reset &&
+        entry.page != null &&
+        !refreshProfile &&
+        (!entry.needsSessionRefresh || _reachability.isOffline)) {
       _activateRestoredPrimaryTab(index, entry);
       if (profile) _refreshCachedContinueReading().ignore();
       if (!profile ||

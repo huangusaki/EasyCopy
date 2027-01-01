@@ -28,13 +28,12 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
   WebViewController? _controller;
   bool _isStartingLoad = false;
   _LoginPageState _state = _LoginPageState.loading;
-  final bool _blockedByCustomProxy =
-      NetworkTransportManager.instance.enforcesCustomProxy;
+  final bool _allowWebLogin = NetworkTransportManager.instance.allowsWebView();
 
   @override
   void initState() {
     super.initState();
-    if (!_blockedByCustomProxy) unawaited(_loadLogin());
+    if (_allowWebLogin) unawaited(_loadLogin());
   }
 
   void _showState(_LoginPageState state) {
@@ -107,7 +106,7 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
             ),
         ],
       ),
-      body: _blockedByCustomProxy
+      body: !_allowWebLogin
           ? Center(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -119,7 +118,7 @@ class _AuthWebViewScreenState extends State<AuthWebViewScreen> {
                       mainAxisSize: MainAxisSize.min,
                       children: <Widget>[
                         Text(
-                          '当前已启用自定义代理，移动端系统 WebView 无法使用自定义代理。为避免绕过代理，请返回使用账号密码直接登录，或切换为系统代理后再使用网页登录。',
+                          '当前网络模式不支持网页登录，请使用账号密码登录。',
                           textAlign: TextAlign.center,
                           style: Theme.of(
                             context,

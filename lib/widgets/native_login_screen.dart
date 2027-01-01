@@ -115,11 +115,11 @@ class _NativeLoginScreenState extends State<NativeLoginScreen> {
   }
 
   Future<void> _openWebLogin() async {
-    if (!PlatformCapabilities.supportsDesktopWebView &&
-        NetworkTransportManager.instance.enforcesCustomProxy) {
+    if (!NetworkTransportManager.instance.allowsWebView(
+      desktop: PlatformCapabilities.supportsDesktopWebView,
+    )) {
       setState(() {
-        _errorMessage =
-            '自定义代理模式下已禁用移动端网页登录（系统 WebView 无法应用自定义代理），请直接使用账号密码登录或切换为系统代理。';
+        _errorMessage = '当前网络模式不支持网页登录，请使用账号密码登录。';
       });
       return;
     }

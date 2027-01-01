@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:reader/services/chinese_converter.dart';
+import 'package:reader/services/comic_archive_files.dart';
 import 'package:reader/services/comic_download_service.dart';
 import 'package:reader/services/download_queue_store.dart';
 import 'package:reader/services/download_storage_service.dart';
@@ -114,7 +115,8 @@ class DownloadManagementPage extends StatelessWidget {
   final ValueChanged<CachedComicLibraryEntry> onOpenCachedComic;
   final ValueChanged<CachedComicLibraryEntry> onDeleteCachedComic;
   final VoidCallback onImportArchive;
-  final ValueChanged<CachedComicLibraryEntry> onExportComic;
+  final void Function(CachedComicLibraryEntry, ComicArchiveFormat)
+  onExportComic;
   final bool supportsCustomDirs;
   final VoidCallback onPauseQueue;
   final VoidCallback onResumeQueue;

@@ -151,18 +151,20 @@ class SiteApiClient {
     final Future<_PagedProfileSection> collectionsFuture =
         activeSubview == ProfileSubview.history
         ? Future<_PagedProfileSection>.value(const _PagedProfileSection())
-        : _getPagedListOrEmpty(
+        : _loadProfileSection(
             const <String>['/api/v3/member/collect/comics'],
             view: ProfileSubview.collections,
+            preview: activeSubview == ProfileSubview.root,
             page: activeSubview == ProfileSubview.collections ? activePage : 1,
             collectionSort: collectionSort,
           );
     final Future<_PagedProfileSection> historyFuture =
         activeSubview == ProfileSubview.collections
         ? Future<_PagedProfileSection>.value(const _PagedProfileSection())
-        : _getPagedListOrEmpty(
+        : _loadProfileSection(
             const <String>['/api/kb/web/browses', '/api/v2/web/browses'],
             view: ProfileSubview.history,
+            preview: activeSubview == ProfileSubview.root,
             page: activeSubview == ProfileSubview.history ? activePage : 1,
           );
 
@@ -432,7 +434,9 @@ class SiteApiClient {
     int statusCode,
     String failureMessage,
   ) {
-    final int code = (payload['code'] as num?)?.toInt() ?? statusCode;
+    final int code = statusCode >= 400
+        ? statusCode
+        : (payload['code'] as num?)?.toInt() ?? statusCode;
     if (code != 200) {
       throw SiteApiException(
         (payload['message'] as String?) ?? '$failureMessage：$code',
@@ -577,25 +581,24 @@ class SiteApiClient {
     required SearchResponseLoader load,
   }) async {
     try {
-      final String? suffix = await _searchEndpointResolver.suffixFor(
+      final String? cachedPath = await _searchEndpointResolver.pathFor(
         baseUri.host,
       );
-      Future<Map<String, Object?>> search(String candidate) =>
-          _requestSearchJson(
-            load: load,
-            baseUri: baseUri,
-            suffix: candidate,
-            query: query,
-            page: page,
-            qType: qType,
-          );
+      Future<Map<String, Object?>> search(String path) => _requestSearchJson(
+        load: load,
+        baseUri: baseUri,
+        path: path,
+        query: query,
+        page: page,
+        qType: qType,
+      );
 
       Map<String, Object?>? original;
-      if (suffix != null) {
+      if (cachedPath != null) {
         try {
-          original = await search(suffix);
+          original = await search(cachedPath);
           if ((original['list'] as List).isNotEmpty) {
-            await _searchEndpointResolver.confirm(baseUri.host, suffix);
+            await _searchEndpointResolver.confirm(baseUri.host, cachedPath);
             return original;
           }
         } on _SearchEndpointInvalid {
@@ -603,9 +606,9 @@ class SiteApiClient {
         }
       }
 
-      final String resolved = await _searchEndpointResolver.refresh(
+      final String resolvedPath = await _searchEndpointResolver.refresh(
         host: baseUri.host,
-        previousSuffix: suffix,
+        previousPath: cachedPath,
         loadPage: () async {
           final SearchHttpResponse response = await load(
             baseUri.replace(
@@ -624,13 +627,11 @@ class SiteApiClient {
         },
       );
       // Do not repeat a failed request when the site still publishes that route.
-      if (resolved == suffix && original == null) {
-        throw const SearchEndpointUnavailable();
-      }
-      final Map<String, Object?> results = resolved == suffix
-          ? original!
-          : await search(resolved);
-      await _searchEndpointResolver.confirm(baseUri.host, resolved);
+      final results = resolvedPath == cachedPath
+          ? original
+          : await search(resolvedPath);
+      if (results == null) throw const SearchEndpointUnavailable();
+      await _searchEndpointResolver.confirm(baseUri.host, resolvedPath);
       return results;
     } on SearchEndpointUnavailable {
       throw SiteApiException('搜索暂时不可用，请稍后重试。');
@@ -644,13 +645,13 @@ class SiteApiClient {
   Future<Map<String, Object?>> _requestSearchJson({
     required SearchResponseLoader load,
     required Uri baseUri,
-    required String suffix,
+    required String path,
     required String query,
     required int page,
     required String qType,
   }) async {
     final Uri uri = baseUri.replace(
-      path: '/api/kb/web/searchc$suffix/comics',
+      path: path,
       queryParameters: <String, String>{
         'offset': '${(page - 1) * _searchPageSize}',
         'platform': '2',
@@ -760,9 +761,10 @@ class SiteApiClient {
     );
   }
 
-  Future<_PagedProfileSection> _getPagedListOrEmpty(
+  Future<_PagedProfileSection> _loadProfileSection(
     List<String> paths, {
     required ProfileSubview view,
+    required bool preview,
     required int page,
     ProfileCollectionSort collectionSort =
         AppConfig.defaultProfileCollectionSort,
@@ -789,7 +791,8 @@ class SiteApiClient {
       } on _SessionChangedException {
         rethrow;
       } catch (_) {
-        // Optional profile sections may be unavailable on a site version.
+        // Only the profile overview can omit a failed section.
+        if (!preview && path == paths.last) rethrow;
       }
     }
     return _PagedProfileSection(
@@ -809,7 +812,7 @@ class SiteApiClient {
     required int page,
     required ProfileCollectionSort collectionSort,
   }) {
-    final List<Map<String, Object?>> items = _extractList(results);
+    final items = _extractList(results, requireList: true);
     final int total = pickInt(results, const <String>[
       'total',
       'count',

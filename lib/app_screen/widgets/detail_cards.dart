@@ -165,8 +165,10 @@ class DetailHeroCard extends StatelessWidget {
         children: <Widget>[
           rowButton(read),
           if (remote) ...<Widget>[
-            const SizedBox(width: 12),
-            rowButton(collection),
+            if (onToggleCollection != null) ...[
+              const SizedBox(width: 12),
+              rowButton(collection),
+            ],
             if (wide) ...<Widget>[const SizedBox(width: 12), download],
           ],
         ],

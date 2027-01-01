@@ -45,6 +45,7 @@ class WebViewPagePayloadDecoder {
       final List<String> decrypted = SiteHtmlPageParser.instance
           .parseEncryptedReaderImageUrls(
             pageUri,
+            urls: AppConfig.hostManager.uriResolver,
             contentKey: contentKey,
             cct: cipherKey,
           );

@@ -202,11 +202,13 @@ extension _AppScreenPageLoadActions on _AppScreenState {
       await _syncHostCookies();
       checkPendingLoad();
       if (PlatformCapabilities.usesMobileWebView &&
-          !NetworkTransportManager.instance.enforcesCustomProxy) {
+          NetworkTransportManager.instance.allowsWebView()) {
         await _ensurePrimaryWebViewAttached();
         checkPendingLoad();
-        await _primaryWebViewController.loadRequest(pendingLoad.requestedUri);
-        return;
+        if (NetworkTransportManager.instance.allowsWebView()) {
+          await _primaryWebViewController.loadRequest(pendingLoad.requestedUri);
+          return;
+        }
       }
       final page = await _services.htmlPageSource.load(
         pendingLoad.requestedUri,

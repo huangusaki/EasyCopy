@@ -8,8 +8,6 @@ import 'package:reader/services/download_storage_service.dart';
 import 'package:reader/services/host_manager.dart';
 import 'package:reader/services/local_library_store.dart';
 import 'package:reader/services/local_profile_page_loader.dart';
-import 'package:reader/services/navigation_request_guard.dart';
-import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/page_cache_store.dart';
 import 'package:reader/services/page_repository.dart';
 import 'package:reader/services/reader_download_task_runner.dart';
@@ -142,21 +140,6 @@ class AppScreenServices {
   PageRepository createPageRepository({
     required SitePageLoader standardLoader,
   }) {
-    Future<SitePage> guardedMobileFallback(
-      Uri uri, {
-      required String authScope,
-      NavigationRequestContext? requestContext,
-    }) {
-      if (NetworkTransportManager.instance.enforcesCustomProxy) {
-        throw StateError('自定义代理模式下不回退系统 WebView，请检查代理配置。');
-      }
-      return standardLoader(
-        uri,
-        authScope: authScope,
-        requestContext: requestContext,
-      );
-    }
-
     return PageRepository(
       cacheStore: pageCacheStore,
       source: RoutedSitePageSource(
@@ -165,7 +148,7 @@ class AppScreenServices {
         standardLoader: standardLoader,
         htmlSource: htmlPageSource,
         readerFallback: PlatformCapabilities.usesMobileWebView
-            ? guardedMobileFallback
+            ? standardLoader
             : null,
       ),
     );
@@ -175,13 +158,6 @@ class AppScreenServices {
     required PageRepository pageRepository,
     required ReaderPageLoader webViewFallback,
   }) {
-    Future<ReaderPageData> guardedDownloadFallback(Uri uri) {
-      if (NetworkTransportManager.instance.enforcesCustomProxy) {
-        throw StateError('自定义代理模式下不回退系统 WebView，请检查代理配置。');
-      }
-      return webViewFallback(uri);
-    }
-
     return ReaderDownloadTaskRunner(
       downloadService: downloadService,
       pageResolver: ReaderPageDownloadResolver(
@@ -208,7 +184,7 @@ class AppScreenServices {
           return page;
         },
         loadFromWebViewFallback: PlatformCapabilities.usesMobileWebView
-            ? guardedDownloadFallback
+            ? webViewFallback
             : null,
       ),
     );

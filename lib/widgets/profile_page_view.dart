@@ -11,7 +11,6 @@ import 'package:reader/services/chinese_converter.dart';
 import 'package:reader/services/desktop_webview_environment.dart';
 import 'package:reader/services/host_manager.dart';
 import 'package:reader/services/network_transport.dart';
-import 'package:reader/services/system_proxy_resolver.dart';
 import 'package:reader/services/wallpaper_storage.dart';
 import 'package:reader/theme/app_theme.dart';
 import 'package:reader/widgets/comic_grid.dart';

@@ -431,7 +431,10 @@ extension _AppScreenPageSections on _AppScreenState {
             ? () => _openDetailChapter(page, page.startReadingHref)
             : null,
         onDownload: local ? null : () => _showDetailDownloadPicker(page),
-        onToggleCollection: local || page.comicId.trim().isEmpty
+        onToggleCollection:
+            local ||
+                page.comicId.trim().isEmpty ||
+                _currentEntry.needsSessionRefresh
             ? null
             : () => unawaited(_toggleDetailCollection(page)),
         isCollectionBusy: _shell.busyActions.contains(ShellAction.collection),

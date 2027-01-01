@@ -99,7 +99,7 @@ class ComicArchiveFileBridge(
                 } else {
                     Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
-                        type = "application/zip"
+                        type = requireNotNull(call.argument<String>("mimeType"))
                         putExtra(
                             Intent.EXTRA_TITLE,
                             requireNotNull(call.argument<String>("suggestedName")),

@@ -35,8 +35,7 @@ class SecureStorageException implements Exception {
   bool get isInteractionNotAllowed =>
       darwinStatusCode == darwinInteractionNotAllowed;
 
-  bool get isMissingEntitlement =>
-      darwinStatusCode == darwinMissingEntitlement;
+  bool get isMissingEntitlement => darwinStatusCode == darwinMissingEntitlement;
 
   @override
   String toString() {

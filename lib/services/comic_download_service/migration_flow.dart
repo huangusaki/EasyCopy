@@ -3,6 +3,9 @@ part of '../comic_download_service.dart';
 typedef _MigrationTransfer = ({
   _ResolvedStorageRoot source,
   _ResolvedStorageRoot target,
+  String sourceKey,
+  String sourcePath,
+  String targetPath,
   _MigrationProgressController progress,
 });
 
@@ -70,6 +73,9 @@ extension DownloadMigrationOps on ComicDownloadService {
     return (
       source: await _resolveStorageRootFromState(fromState),
       target: await _resolveStorageRootFromState(toState),
+      sourceKey: _storageService.storageKeyForState(fromState),
+      sourcePath: fromState.comparablePath,
+      targetPath: toState.comparablePath,
       progress: _MigrationProgressController(
         fromPath: fromState.displayPath,
         toPath: toState.displayPath,
@@ -87,8 +93,12 @@ extension DownloadMigrationOps on ComicDownloadService {
   }) async {
     final migration = await _prepareMigration(from, to, onProgress);
     if (migration == null) return const <String>[];
-    final List<String> paths =
-        relativePaths ?? await _cacheFilePaths(migration.source);
+    final paths =
+        relativePaths ??
+        await _cacheFilePaths(
+          migration.source,
+          storageKey: migration.sourceKey,
+        );
     await migration.progress.emitPreparing();
     await _migrateStorageContents(
       migration,
@@ -96,6 +106,34 @@ extension DownloadMigrationOps on ComicDownloadService {
       verifyOnly: verifyOnly,
     );
     return paths;
+  }
+
+  Future<bool> _independentMigrationRoots(_MigrationTransfer migration) async {
+    if (migration.sourcePath.isEmpty || migration.targetPath.isEmpty) {
+      return false;
+    }
+    final source = migration.source;
+    final target = migration.target;
+    if (source is _FileStorageRoot && target is _FileStorageRoot) {
+      return !await FileSystemEntity.identical(
+        migration.sourcePath,
+        migration.targetPath,
+      );
+    }
+
+    // A SAF grant permits access through the provider, not necessarily stat()
+    // on the inferred file path. A shared marker reveals two aliases.
+    final marker =
+        'easycopy-check-$pid-${DateTime.now().microsecondsSinceEpoch}.json';
+    if (await target.exists(marker)) return false;
+    await target.writeString(marker, '{}');
+    try {
+      return await target.exists(marker) && !await source.exists(marker);
+    } finally {
+      if (!await target.deletePath(marker)) {
+        throw const FileSystemException('无法移除目录校验文件。');
+      }
+    }
   }
 
   Future<String> cleanupStorageDirectory({
@@ -106,7 +144,10 @@ extension DownloadMigrationOps on ComicDownloadService {
   }) async {
     try {
       final migration = await _prepareMigration(from, to, onProgress);
-      if (migration == null) return '';
+      if (migration == null || relativePaths.isEmpty) return '';
+      if (!await _independentMigrationRoots(migration)) {
+        return '已切换缓存位置，无法确认两个目录是否独立，已保留原文件。';
+      }
       // Recovery may follow a partially completed cleanup. Never broaden the
       // saved selection to files created after the original copy.
       final List<String> remaining = <String>[];

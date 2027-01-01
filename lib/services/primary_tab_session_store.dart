@@ -24,6 +24,7 @@ class PrimaryTabRouteEntry {
     this.errorMessage,
     this.standardScrollOffset = 0,
     this.activeRequestId = 0,
+    this.needsSessionRefresh = false,
   });
 
   factory PrimaryTabRouteEntry.root(Uri uri) {
@@ -41,6 +42,11 @@ class PrimaryTabRouteEntry {
   final String? errorMessage;
   final double standardScrollOffset;
   final int activeRequestId;
+  final bool needsSessionRefresh;
+
+  bool get dependsOnSession => uri.path.startsWith(AppConfig.profilePath)
+      ? !AppConfig.profileSubviewForUri(uri).isLocalOnly
+      : uri.scheme != 'local' && AppConfig.isDetailCatalogUri(uri);
 
   PrimaryTabRouteEntry copyWith({
     Uri? uri,
@@ -51,6 +57,7 @@ class PrimaryTabRouteEntry {
     bool clearError = false,
     double? standardScrollOffset,
     int? activeRequestId,
+    bool? needsSessionRefresh,
   }) {
     final Uri nextUri = uri == null ? this.uri : _normalizeSessionUri(uri);
     return PrimaryTabRouteEntry(
@@ -61,6 +68,8 @@ class PrimaryTabRouteEntry {
       errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
       standardScrollOffset: standardScrollOffset ?? this.standardScrollOffset,
       activeRequestId: activeRequestId ?? this.activeRequestId,
+      needsSessionRefresh:
+          !clearPage && (needsSessionRefresh ?? this.needsSessionRefresh),
     );
   }
 }
@@ -140,17 +149,47 @@ class PrimaryTabSessionStore {
     stack[stack.length - 1] = stack.last.copyWith(
       uri: Uri.parse(page.uri),
       page: page,
+      needsSessionRefresh: false,
       isLoading: false,
       clearError: true,
     );
   }
 
   void abandonCurrentRequest(int tabIndex) {
-    updateCurrent(
-      tabIndex,
-      (PrimaryTabRouteEntry entry) =>
-          entry.copyWith(isLoading: false, activeRequestId: 0),
-    );
+    updateCurrent(tabIndex, (entry) {
+      // 翻页期间暂留的上一页只能用于过渡，不能作为目标地址的已加载结果。
+      final page = entry.page;
+      return entry.copyWith(
+        clearPage:
+            page != null &&
+            AppConfig.routeKeyForUri(Uri.parse(page.uri)) != entry.routeKey,
+        isLoading: false,
+        activeRequestId: 0,
+      );
+    });
+  }
+
+  /// 保留各标签的返回路径，重新显示时再按当前身份读取个人页和在线目录。
+  void invalidateSessionPages({PrimaryTabRouteEntry? visibleOfflineEntry}) {
+    for (final stack in _stacks.values) {
+      for (final (index, entry) in stack.indexed) {
+        if (!entry.dependsOnSession) continue;
+        final page = entry.page;
+        final downloaded = page is DetailPageData && page.isDownloadedCatalog;
+        final keepDetail =
+            identical(entry, visibleOfflineEntry) &&
+            page is DetailPageData &&
+            !downloaded &&
+            AppConfig.routeKeyForUri(Uri.parse(page.uri)) == entry.routeKey;
+        stack[index] = entry.copyWith(
+          clearPage: !downloaded && !keepDetail,
+          needsSessionRefresh: keepDetail,
+          clearError: true,
+          isLoading: false,
+          activeRequestId: 0,
+        );
+      }
+    }
   }
 
   void updateScroll(int tabIndex, String routeKey, double offset) {

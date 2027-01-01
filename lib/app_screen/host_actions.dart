@@ -453,7 +453,7 @@ extension _AppScreenHostActions on _AppScreenState {
         error is ClientException;
   }
 
-  Future<void> _syncHostCookies() async {
+  Future<void> _syncHostCookies() => _shell.cookieWrites.run(() async {
     final WebViewCookieManager? cookieManager = _ui.cookieManager;
     if (cookieManager == null) return;
     await _services.session.ensureInitialized();
@@ -476,9 +476,9 @@ extension _AppScreenHostActions on _AppScreenState {
       );
     }
     _shell.syncedHostCookieFingerprint = fingerprint;
-  }
+  });
 
-  Future<void> _clearPlatformCookies() async {
+  Future<void> _clearPlatformCookies() => _shell.cookieWrites.run(() async {
     _shell.syncedHostCookieFingerprint = null;
     if (PlatformCapabilities.usesMobileWebView) {
       await _ui.cookieManager?.clearCookies();
@@ -487,5 +487,5 @@ extension _AppScreenHostActions on _AppScreenState {
     if (PlatformCapabilities.supportsDesktopWebView) {
       await DesktopWebViewEnvironment.instance.clearCookies();
     }
-  }
+  });
 }

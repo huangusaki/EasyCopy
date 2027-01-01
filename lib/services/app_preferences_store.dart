@@ -62,13 +62,20 @@ class AppPreferencesStore {
     AppPreferences preferences, {
     bool proxyChanged = false,
   }) async {
-    await _file.write(preferences);
     // 启动时可能只读到脱敏地址，保存其他偏好时不能据此清除凭据。
-    if (!proxyChanged) return;
+    if (!proxyChanged) return _file.write(preferences);
+    final previous = await _file.read();
+    await _file.write(preferences);
     final proxyUrl = preferences.networkPreferences.customProxyUrl;
-    await _proxyCredentialsStore.save(
-      proxyUrl: proxyUrl,
-      credentials: NetworkPreferences.extractProxyCredentials(proxyUrl),
-    );
+    try {
+      await _proxyCredentialsStore.save(
+        proxyUrl: proxyUrl,
+        credentials: NetworkPreferences.extractProxyCredentials(proxyUrl),
+      );
+    } catch (_) {
+      // Keep the saved address paired with the credentials that still exist.
+      await _file.write(previous ?? const AppPreferences());
+      rethrow;
+    }
   }
 }

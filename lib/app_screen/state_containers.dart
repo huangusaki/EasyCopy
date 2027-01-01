@@ -5,6 +5,7 @@ import 'package:reader/models/app_preferences.dart';
 import 'package:reader/models/page_models.dart';
 import 'package:reader/reader/reader_screen.dart';
 import 'package:reader/services/comic_download_service.dart';
+import 'package:reader/services/persistence/serial_executor.dart';
 import 'package:reader/utils/platform_capabilities.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -161,7 +162,8 @@ class AppShellState {
 
   String appVersion = '';
 
-  /// 移动端 CookieManager 同步指纹。
+  /// 清除登录信息必须排在已开始的 Cookie 写入之后。
+  final cookieWrites = SerialExecutor();
   String? syncedHostCookieFingerprint;
 
   void markRecoverableError(int tabIndex, String routeKey) {

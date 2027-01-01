@@ -9,6 +9,8 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.View
+import android.view.WindowInsets
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -71,9 +73,50 @@ class MainActivity : FlutterFragmentActivity() {
                     result.success(readSystemProxy())
                 }
 
+                "getDisplayCutoutBounds" -> {
+                    result.success(readDisplayCutoutBounds())
+                }
+
                 else -> result.notImplemented()
             }
         }
+
+        EventChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            "easy_copy/reader_platform/status_bar",
+        ).setStreamHandler(
+            object : EventChannel.StreamHandler {
+                override fun onListen(arguments: Any?, events: EventChannel.EventSink) {
+                    val root = findViewById<View>(FRAGMENT_CONTAINER_ID) ?: return
+                    var lastVisible: Boolean? = null
+
+                    // 唤起键盘时系统栏可能重新出现，挖孔屏的顶部安全区高度却保持不变。
+                    fun publish(insets: WindowInsets) {
+                        @Suppress("DEPRECATION")
+                        val visible =
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                                insets.isVisible(WindowInsets.Type.statusBars())
+                            } else {
+                                root.windowSystemUiVisibility and View.SYSTEM_UI_FLAG_FULLSCREEN == 0
+                            }
+                        if (lastVisible != visible) {
+                            lastVisible = visible
+                            events.success(visible)
+                        }
+                    }
+
+                    root.setOnApplyWindowInsetsListener { view, insets ->
+                        publish(insets)
+                        view.onApplyWindowInsets(insets)
+                    }
+                    root.rootWindowInsets?.let(::publish)
+                }
+
+                override fun onCancel(arguments: Any?) {
+                    findViewById<View>(FRAGMENT_CONTAINER_ID)?.setOnApplyWindowInsetsListener(null)
+                }
+            },
+        )
 
         EventChannel(
             flutterEngine.dartExecutor.binaryMessenger,
@@ -151,6 +194,30 @@ class MainActivity : FlutterFragmentActivity() {
         comicArchiveFileBridge?.dispose()
         comicArchiveFileBridge = null
         super.onDestroy()
+    }
+
+    private fun readDisplayCutoutBounds(): List<Map<String, Int>> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return emptyList()
+        }
+        val cutout =
+            window.decorView.rootWindowInsets?.displayCutout
+                ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    windowManager.currentWindowMetrics.windowInsets.displayCutout
+                } else {
+                    null
+                }
+                ?: return emptyList()
+        return cutout.boundingRects
+            .filter { !it.isEmpty }
+            .map { rect ->
+                mapOf(
+                    "left" to rect.left,
+                    "top" to rect.top,
+                    "right" to rect.right,
+                    "bottom" to rect.bottom,
+                )
+            }
     }
 
     private fun readSystemProxy(): Map<String, Any?>? {

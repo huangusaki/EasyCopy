@@ -89,7 +89,7 @@ class AppPreferencesController extends ChangeNotifier {
       (AppPreferences current) => current.copyWith(
         downloadPreferences: transform(current.downloadPreferences),
       ),
-      requirePersistence: true,
+      verifyDownload: true,
     );
   }
 
@@ -139,19 +139,29 @@ class AppPreferencesController extends ChangeNotifier {
     AppPreferences Function(AppPreferences current) transform, {
     bool persist = true,
     bool notify = true,
-    bool requirePersistence = false,
+    bool verifyDownload = false,
   }) async {
     Future<void>? persistence;
     await _updates.run(() async {
       await ensureInitialized();
       final AppPreferences current = _preferences;
       final AppPreferences next = transform(current);
-      if (identical(next, current) && !requirePersistence) {
+      if (identical(next, current) && !verifyDownload) {
         return;
       }
-      if (requirePersistence) {
+      final saveFirst =
+          persist &&
+          (verifyDownload ||
+              next.networkPreferences != current.networkPreferences);
+      if (saveFirst) {
         await _writes.run(() async {
-          await _store.write(next);
+          await _store.write(
+            next,
+            proxyChanged:
+                next.networkPreferences.customProxyUrl !=
+                current.networkPreferences.customProxyUrl,
+          );
+          if (!verifyDownload) return;
           final AppPreferences persisted = await _store.read();
           if (!mapEquals(
             persisted.downloadPreferences.toJson(),
@@ -163,15 +173,10 @@ class AppPreferencesController extends ChangeNotifier {
       }
       _preferences = next;
       if (notify) notifyListeners();
-      if (persist && !requirePersistence) {
+      if (persist && !saveFirst) {
         persistence = _writes.run(() async {
           try {
-            await _store.write(
-              next,
-              proxyChanged:
-                  next.networkPreferences.customProxyUrl !=
-                  current.networkPreferences.customProxyUrl,
-            );
+            await _store.write(next);
           } catch (_) {
             // Ordinary UI preferences remain available if storage is unavailable.
           }

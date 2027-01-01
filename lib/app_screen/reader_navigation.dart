@@ -131,6 +131,7 @@ extension _AppScreenReaderNavigation on _AppScreenState {
     );
     final SitePage? cachedPage = cached?.page;
     if (cachedPage is DetailPageData &&
+        !cachedPage.isDownloadedCatalog &&
         (_reachability.isOffline ||
             !cached!.envelope.isSoftExpired(DateTime.now())) &&
         cachedPage.adjacentTo(chapterHref) != null) {

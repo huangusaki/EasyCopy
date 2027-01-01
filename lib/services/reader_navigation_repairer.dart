@@ -17,6 +17,8 @@ class ReaderNavigationRepairer {
     String authScope,
     DateTime validatedAt,
   ) {
+    // 已下载的首末章不代表站点目录的首末章。
+    if (page.isDownloadedCatalog) return;
     _catalog = (
       page: page,
       scope: authScope,

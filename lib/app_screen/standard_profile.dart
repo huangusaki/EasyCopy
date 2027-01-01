@@ -248,8 +248,8 @@ extension _AppScreenProfileSections on _AppScreenState {
             onImportArchive: () {
               unawaited(_importComicArchive());
             },
-            onExportComic: (CachedComicLibraryEntry item) {
-              unawaited(_exportComicArchive(item));
+            onExportComic: (item, format) {
+              unawaited(_exportComicArchive(item, format));
             },
             onOpenCachedComic: (CachedComicLibraryEntry item) {
               _openCachedComicFromProfile(_cachedComicCardKey(item));

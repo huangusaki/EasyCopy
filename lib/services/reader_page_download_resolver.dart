@@ -1,5 +1,6 @@
 import 'package:reader/config/app_config.dart';
 import 'package:reader/models/page_models.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/system_proxy_resolver.dart';
 import 'package:reader/services/uri_keys.dart';
 
@@ -51,7 +52,10 @@ class ReaderPageDownloadResolver {
     } on SystemProxyConfigurationException {
       rethrow;
     } catch (_) {
-      if (_loadFromWebViewFallback == null) rethrow;
+      if (_loadFromWebViewFallback == null ||
+          !NetworkTransportManager.instance.allowsWebView()) {
+        rethrow;
+      }
       // Let WebView fallback handle parser incompatibilities.
     }
 

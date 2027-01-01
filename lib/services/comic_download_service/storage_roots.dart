@@ -62,43 +62,50 @@ extension _DownloadStorageRoots on ComicDownloadService {
         candidate.startsWith('$parent${Platform.pathSeparator}');
   }
 
-  Future<bool> _isChapterCompleted({
-    required Map<String, Object?>? manifest,
-    required String chapterDirectoryPath,
-    required int expectedImageCount,
-    required Future<bool> Function(String relativePath) validateImage,
-  }) async {
-    try {
-      final files = _manifestImageFiles(manifest);
-      if (files == null || files.length != expectedImageCount) return false;
-      for (final value in files) {
-        final String path = _joinRelativePath(<String>[
-          chapterDirectoryPath,
-          value,
-        ]);
-        if (!await validateImage(path)) return false;
+  Future<Map<String, bool>> _checkImages(
+    _ResolvedStorageRoot root,
+    List<String> paths,
+    void Function()? checkControl,
+  ) async {
+    final checks = <String, bool>{};
+    checkControl?.call();
+    if (root is _FileStorageRoot) {
+      final files = paths.map(root._absolutePath).toList(growable: false);
+      int index = 0;
+      await for (final batch in validateImageBatches(files)) {
+        checkControl?.call();
+        for (final valid in batch) {
+          checks[paths[index++]] = valid;
+        }
       }
-      return true;
-    } on DownloadCancelledException {
-      rethrow;
-    } on DownloadPausedException {
-      rethrow;
-    } catch (_) {
-      return false;
+    } else {
+      // A document tree only grants access through its content resolver.
+      for (final path in paths) {
+        Uint8List? bytes;
+        try {
+          bytes = await root.readBytes(path);
+        } catch (_) {
+          checks[path] = false;
+        }
+        if (bytes != null) checks[path] = await isCompleteImage(bytes);
+        checkControl?.call();
+      }
     }
+    return checks;
   }
 
   Future<Map<int, String>> _loadExistingImageFiles(
     _ResolvedStorageRoot root,
     String chapterDirectoryPath, {
-    Future<bool> Function(String relativePath)? validateImage,
+    Map<String, bool> checked = const {},
+    void Function()? checkControl,
     required int imageCount,
   }) async {
     if (!await root.exists(chapterDirectoryPath)) {
       return const <int, String>{};
     }
 
-    final Map<int, String> existingFiles = <int, String>{};
+    final candidates = <String, (int, String)>{};
     for (final DocumentTreeEntry entry in await root.listEntries(
       chapterDirectoryPath,
       recursive: false,
@@ -118,23 +125,18 @@ extension _DownloadStorageRoots on ComicDownloadService {
       if (index < 1 || index > imageCount || entry.size <= 0) {
         continue;
       }
-      try {
-        final bool valid =
-            await (validateImage?.call(entry.relativePath) ??
-                isCompleteImage(await root.readBytes(entry.relativePath)));
-        if (!valid) {
-          continue;
-        }
-      } on DownloadCancelledException {
-        rethrow;
-      } on DownloadPausedException {
-        rethrow;
-      } catch (_) {
-        continue;
-      }
-      existingFiles[index - 1] = fileName;
+      candidates[entry.relativePath] = (index - 1, fileName);
     }
-    return existingFiles;
+    final pending = [
+      for (final path in candidates.keys)
+        if (!checked.containsKey(path)) path,
+    ];
+    final results = await _checkImages(root, pending, checkControl);
+    return {
+      for (final MapEntry(key: path, value: (index, name))
+          in candidates.entries)
+        if (checked[path] ?? results[path]!) index: name,
+    };
   }
 
   Future<int> _copyDirInIsolate(
@@ -155,6 +157,7 @@ extension _DownloadStorageRoots on ComicDownloadService {
 
   Future<List<String>> _cacheFilePaths(
     _ResolvedStorageRoot root, {
+    required String storageKey,
     String relativePath = '',
     String comicKey = '',
     List<DocumentTreeEntry>? listedEntries,
@@ -162,6 +165,7 @@ extension _DownloadStorageRoots on ComicDownloadService {
     final List<DocumentTreeEntry> entries =
         listedEntries ?? await root.listEntries(relativePath, recursive: true);
     final Set<String> paths = <String>{};
+    Set<String>? pendingImports;
     for (final DocumentTreeEntry entry in entries) {
       if (entry.isDirectory ||
           (entry.name != 'manifest.json' &&
@@ -174,6 +178,13 @@ extension _DownloadStorageRoots on ComicDownloadService {
             (String part) => part.isEmpty || part == '..' || part == '.',
           )) {
         continue;
+      }
+      // Import manifests become visible one at a time before index commit.
+      if (_importDirectory.hasMatch(segments.first)) {
+        pendingImports ??= await _cachedChapterLocatorStore.pendingImports(
+          storageKey,
+        );
+        if (pendingImports.contains(segments.first)) continue;
       }
       Object? decoded;
       try {

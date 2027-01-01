@@ -2,15 +2,7 @@ import 'dart:convert';
 
 import 'package:reader/services/site_html_rules.dart';
 
-final String _encodedHtmlRules = jsonEncode({
-  'detail': SiteHtmlRules.detail,
-  'rank': SiteHtmlRules.rank,
-  'discover': SiteHtmlRules.discover,
-  'home': SiteHtmlRules.home,
-  'discoverCards': SiteHtmlRules.discoverCards,
-  'discoverPaths': SiteHtmlRules.discoverPaths,
-  'startReading': SiteHtmlRules.startReading,
-});
+final String _encodedHtmlRules = jsonEncode(siteHtmlRules);
 
 final String _pageExtractionScriptTemplate =
     r"""

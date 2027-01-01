@@ -6,6 +6,7 @@ import 'package:reader/models/page_models.dart';
 import 'package:reader/services/debug_trace.dart';
 import 'package:reader/services/navigation_request_guard.dart';
 import 'package:reader/services/network_diagnostics.dart';
+import 'package:reader/services/network_transport.dart';
 import 'package:reader/services/site_api_client.dart';
 import 'package:reader/services/site_html_page_loader.dart';
 import 'package:reader/services/system_proxy_resolver.dart';
@@ -132,7 +133,10 @@ class RoutedSitePageSource implements SitePageSource {
           rethrow;
         } catch (error) {
           final SitePageLoader? fallback = _readerFallback;
-          if (fallback == null) rethrow;
+          if (fallback == null ||
+              !NetworkTransportManager.instance.allowsWebView()) {
+            rethrow;
+          }
           DebugTrace.log('reader.html_loader_fallback', <String, Object?>{
             'uri': targetUri.toString(),
             'error': error.toString(),

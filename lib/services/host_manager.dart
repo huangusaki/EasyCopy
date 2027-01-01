@@ -21,6 +21,32 @@ typedef HostProbeRunner = Future<HostProbeRecord> Function(String host);
 typedef HostConnectivityRunner = Future<bool> Function(String host);
 typedef HostAddressLookup = Future<List<String>> Function(String host);
 
+/// Immutable navigation state that can also be passed to a parser isolate.
+class SiteUriResolver {
+  const SiteUriResolver(this.base, this.allowedHosts);
+
+  final Uri base;
+  final Set<String> allowedHosts;
+
+  Uri resolve(String href, {Uri? currentUri}) {
+    final source = currentUri ?? base;
+    final link = href.trim();
+    if (link.isEmpty) return rewrite(source);
+    final target = Uri.parse(link);
+    return rewrite(target.hasScheme ? target : source.resolveUri(target));
+  }
+
+  Uri rewrite(Uri uri) {
+    if (!uri.hasScheme) return uri;
+    final host = uri.host.toLowerCase();
+    if (host == base.host && uri.scheme == 'https' && uri.port == 443) {
+      return uri;
+    }
+    if (host != base.host && !allowedHosts.contains(host)) return uri;
+    return uri.replace(scheme: 'https', host: base.host, port: 443);
+  }
+}
+
 class HostProbeRecord {
   const HostProbeRecord({
     required this.host,
@@ -451,32 +477,12 @@ class HostManager extends ChangeNotifier {
     return baseUri.resolve(normalizedPath);
   }
 
-  Uri resolveNavigationUri(String href, {Uri? currentUri}) {
-    final String trimmedHref = href.trim();
-    if (trimmedHref.isEmpty) {
-      return rewriteToCurrentHost(currentUri ?? baseUri);
-    }
+  SiteUriResolver get uriResolver => SiteUriResolver(baseUri, allowedHosts);
 
-    final Uri? parsed = Uri.tryParse(trimmedHref);
-    if (parsed != null && parsed.hasScheme) {
-      return rewriteToCurrentHost(parsed);
-    }
+  Uri resolveNavigationUri(String href, {Uri? currentUri}) =>
+      uriResolver.resolve(href, currentUri: currentUri);
 
-    return rewriteToCurrentHost((currentUri ?? baseUri).resolve(trimmedHref));
-  }
-
-  Uri rewriteToCurrentHost(Uri uri) {
-    if (!uri.hasScheme) {
-      return uri;
-    }
-    final String host = uri.host.toLowerCase();
-    final String activeHost = currentHost;
-    if (host == activeHost && uri.scheme == 'https' && uri.port == 443) {
-      return uri;
-    }
-    if (host != activeHost && !allowedHosts.contains(host)) return uri;
-    return uri.replace(scheme: 'https', host: activeHost, port: 443);
-  }
+  Uri rewriteToCurrentHost(Uri uri) => uriResolver.rewrite(uri);
 
   bool isAllowedNavigationUri(Uri? uri) {
     if (uri == null || !uri.hasScheme) {

@@ -6,6 +6,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
 import 'package:reader/config/app_config.dart';
 import 'package:reader/models/app_preferences.dart';
 import 'package:reader/models/page_models.dart';
@@ -68,6 +69,7 @@ class ComicDownloadService {
   final CachedChapterLocatorStore _cachedChapterLocatorStore;
   final DownloadStorageService _storageService;
   late final SerialExecutor _indexOperations = SerialExecutor();
+  final _activeImports = <String>{};
   bool _libraryInDatabase = false;
   String? _libraryStorageKey;
   List<CachedComicLibraryEntry>? _library;
@@ -110,6 +112,9 @@ class ComicDownloadService {
     final List<Map<String, Object?>> manifests = await _loadLibraryManifests(
       targetRoot,
       stats: _LibraryScanStats(),
+      pendingImports: await _cachedChapterLocatorStore.pendingImports(
+        toStorageKey,
+      ),
     );
     final List<CachedComicLibraryEntry> comics = _buildLibraryFromManifests(
       manifests,
@@ -203,24 +208,14 @@ class ComicDownloadService {
       if (shouldPause?.call() == true) throw const DownloadPausedException();
     }
 
-    final Map<String, Future<bool>> imageChecks = <String, Future<bool>>{};
-    Future<bool> validateImage(String relativePath) async {
-      checkControl();
-      final bool valid = await imageChecks.putIfAbsent(
-        relativePath,
-        () async => isCompleteImage(await root.readBytes(relativePath)),
-      );
-      checkControl();
-      return valid;
-    }
-
-    final bool isCompleted = await _isChapterCompleted(
-      manifest: manifest,
-      chapterDirectoryPath: directory,
-      expectedImageCount: page.imageUrls.length,
-      validateImage: validateImage,
-    );
-    if (isCompleted) {
+    final manifestFiles = _manifestImageFiles(manifest);
+    final checks =
+        manifestFiles != null && manifestFiles.length == page.imageUrls.length
+        ? await _checkImages(root, [
+            for (final name in manifestFiles) '$directory/$name',
+          ], checkControl)
+        : const <String, bool>{};
+    if (checks.isNotEmpty && checks.values.every((valid) => valid)) {
       await updateIndex();
       if (onProgress != null) {
         await onProgress(
@@ -247,7 +242,8 @@ class ComicDownloadService {
       root,
       directory,
       imageCount: page.imageUrls.length,
-      validateImage: validateImage,
+      checked: checks,
+      checkControl: checkControl,
     );
     final String downloadIdentityPath = _joinRelativePath(<String>[
       directory,

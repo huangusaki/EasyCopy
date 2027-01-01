@@ -3,8 +3,16 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart'
-    show Drag, DragStartBehavior, PointerDeviceKind;
+    show
+        Drag,
+        DragStartBehavior,
+        GestureBinding,
+        PointerDeviceKind,
+        PointerScrollEvent,
+        PointerSignalEvent,
+        kDoubleTapSlop;
 import 'package:flutter/material.dart';
 import 'package:reader/models/app_preferences.dart';
 import 'package:reader/models/chapter_comment.dart';
@@ -12,6 +20,7 @@ import 'package:reader/models/page_models.dart';
 import 'package:reader/reader/dependencies.dart';
 import 'package:reader/reader/internal/reader_book_layout.dart';
 import 'package:reader/reader/internal/reader_comment_layout.dart';
+import 'package:reader/reader/internal/reader_status_layout.dart';
 import 'package:reader/reader/reader_book.dart';
 import 'package:reader/reader/reader_controller.dart';
 import 'package:reader/reader/reader_image.dart';
@@ -36,6 +45,7 @@ part 'reader_screen/comment_cloud.dart';
 part 'reader_screen/settings_sheet.dart';
 
 const Duration _readerExitFadeDuration = Duration(milliseconds: 220);
+const Duration _doubleTapWindow = Duration(milliseconds: 220);
 const double _uiToggleInsetRatio = 0.075;
 const double _tapTurnSideZoneRatio = 0.33;
 const double _settingsDismissDistance = 72;
@@ -89,14 +99,24 @@ class ReaderScreen extends StatefulWidget {
   State<ReaderScreen> createState() => ReaderScreenState();
 }
 
-class ReaderScreenState extends State<ReaderScreen> {
+class ReaderScreenState extends State<ReaderScreen>
+    with SingleTickerProviderStateMixin {
   late final ReaderController _controller;
+  late final AnimationController _doubleTapZoom;
+  Timer? _singleTapTimer;
+  late TapUpDetails _firstTap;
+  final GlobalKey _scrollCommentKey = GlobalKey();
   final FocusNode commentFocus = FocusNode();
   final ScrollController _settingsSheetScrollController = ScrollController();
   GlobalKey<ReaderBookState> _bookKey = GlobalKey<ReaderBookState>();
   double _instantPageDragDx = 0;
   int _networkImageRevision = 0;
   bool _userScrolling = false;
+  StreamSubscription<bool>? _statusBarSubscription;
+  bool _statusBarVisible = false;
+  List<Rect> _displayCutouts = const <Rect>[];
+  Object? _displayCutoutMetricsKey;
+  int _displayCutoutRequestId = 0;
 
   ReaderController get controller => _controller;
 
@@ -120,8 +140,26 @@ class ReaderScreenState extends State<ReaderScreen> {
       onRequestAuth: widget.onRequestAuth,
       onLogoutForExpiredSession: widget.onLogoutForExpiredSession,
       onShowMessage: _showNotice,
+      cancelTapGestures: _cancelTapGestures,
     );
+    _doubleTapZoom =
+        AnimationController(
+          vsync: this,
+          duration: const Duration(milliseconds: 180),
+        )..addListener(() {
+          _controller.updateDoubleTapZoom(
+            Curves.easeOutCubic.transform(_doubleTapZoom.value),
+          );
+        });
     _controller.attachPlatformSubscriptions();
+    if (_controller.platformBridge.isAndroidSupported) {
+      _statusBarSubscription = _controller.platformBridge.statusBarVisibility
+          .listen((visible) {
+            if (visible != _statusBarVisible) {
+              setState(() => _statusBarVisible = visible);
+            }
+          });
+    }
     _controller.imageOffset = (int index) =>
         _estimateOffsetForImage(context, widget.page, index);
     _controller.turnBook = (int index) async {
@@ -145,11 +183,61 @@ class ReaderScreenState extends State<ReaderScreen> {
         wideReaderMaxWidth(context, ReaderPageFit.fitWidth),
       ),
     );
+    if (_controller.platformBridge.isAndroidSupported) {
+      _syncDisplayCutouts(size);
+    }
+  }
+
+  void _syncDisplayCutouts(Size size) {
+    // Flutter 与本帧视口一同下发逻辑坐标，优先于缓存和异步原生查询。
+    final cutouts = <Rect>[
+      for (final feature in MediaQuery.displayFeaturesOf(context))
+        if (feature.type == ui.DisplayFeatureType.cutout &&
+            !feature.bounds.isEmpty)
+          feature.bounds,
+    ];
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
+    if (cutouts.isNotEmpty || size.isEmpty || devicePixelRatio <= 0) {
+      _displayCutoutRequestId++;
+      _displayCutoutMetricsKey = null;
+      _displayCutouts = cutouts;
+      return;
+    }
+    final bridge = _controller.platformBridge;
+    final metricsKey = (
+      size,
+      MediaQuery.viewPaddingOf(context),
+      devicePixelRatio,
+    );
+    if (_displayCutoutMetricsKey == metricsKey) {
+      return;
+    }
+    _displayCutoutMetricsKey = metricsKey;
+    _displayCutouts = bridge.cachedDisplayCutoutRects(metricsKey) ?? const [];
+    final int requestId = ++_displayCutoutRequestId;
+    unawaited(
+      bridge
+          .loadDisplayCutoutRects(
+            cacheKey: metricsKey,
+            devicePixelRatio: devicePixelRatio,
+          )
+          .then((List<Rect> rects) {
+            if (!mounted || requestId != _displayCutoutRequestId) {
+              return;
+            }
+            if (!listEquals(_displayCutouts, rects)) {
+              setState(() => _displayCutouts = rects);
+            }
+          }),
+    );
   }
 
   @override
   void didUpdateWidget(covariant ReaderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.isExitTransitionActive && !oldWidget.isExitTransitionActive) {
+      _controller.resetZoom();
+    }
     if (!identical(oldWidget.page, widget.page)) {
       if (oldWidget.page.uri != widget.page.uri) {
         _bookKey = GlobalKey<ReaderBookState>();
@@ -172,6 +260,9 @@ class ReaderScreenState extends State<ReaderScreen> {
 
   @override
   void dispose() {
+    _statusBarSubscription?.cancel();
+    _singleTapTimer?.cancel();
+    _doubleTapZoom.dispose();
     commentFocus.dispose();
     _settingsSheetScrollController.dispose();
     _controller.dispose();
@@ -183,40 +274,86 @@ class ReaderScreenState extends State<ReaderScreen> {
     TopNotice.show(context, message, tone: TopNotice.toneForMessage(message));
   }
 
-  void _handleReaderTapUp(TapUpDetails details) {
-    final BuildContext? viewportContext =
-        _controller.viewportKey.currentContext;
-    final RenderBox? renderBox =
-        viewportContext?.findRenderObject() as RenderBox?;
-    final double viewportWidth = renderBox != null && renderBox.hasSize
-        ? renderBox.size.width
-        : MediaQuery.sizeOf(context).width;
-    final double viewportHeight = renderBox != null && renderBox.hasSize
-        ? renderBox.size.height
-        : details.localPosition.dy * 2;
+  Size get _viewportSize => _controller.viewportKey.currentContext!.size!;
+
+  void _cancelTapGestures() {
+    _singleTapTimer?.cancel();
+    _doubleTapZoom.stop();
+  }
+
+  bool get _canHandleTap =>
+      mounted &&
+      !widget.isExitTransitionActive &&
+      !_controller.isSettingsOpen &&
+      !_controller.isNextChapterLoading &&
+      !_controller.isScaleGestureActive;
+
+  bool _isCommentTap(Offset position) {
+    if (_controller.isPaged) {
+      return _controller.currentPageIndex >= widget.page.imageUrls.length;
+    }
+    // 条漫的末图和评论可能同时可见，按实际点击位置判断。
+    final box =
+        _scrollCommentKey.currentContext?.findRenderObject() as RenderBox?;
+    return box != null && box.size.contains(box.globalToLocal(position));
+  }
+
+  void _handleTapUp(TapUpDetails tap) {
+    if (!_canHandleTap) return;
+    if (!_controller.preferences.doubleTapZoom) {
+      _handleSingleTap(tap);
+      return;
+    }
+    // 只合并手势识别已确认的点击，缩短单击翻页和菜单的等待时间。
+    if (_singleTapTimer?.isActive ?? false) {
+      _singleTapTimer!.cancel();
+      if (tap.kind == _firstTap.kind &&
+          (tap.localPosition - _firstTap.localPosition).distance <=
+              kDoubleTapSlop) {
+        if (!_controller.isZoomGestureLocked &&
+            (_isCommentTap(_firstTap.globalPosition) ||
+                _isCommentTap(tap.globalPosition))) {
+          return;
+        }
+        _controller.startDoubleTapZoom(
+          tap.localPosition - _viewportSize.center(Offset.zero),
+        );
+        _doubleTapZoom.forward(from: 0);
+        return;
+      }
+      _handleSingleTap(_firstTap);
+      if (!_canHandleTap) return;
+    }
+    _firstTap = tap;
+    _singleTapTimer = Timer(_doubleTapWindow, () => _handleSingleTap(tap));
+  }
+
+  void _handleSingleTap(TapUpDetails details) {
+    if (!_canHandleTap || _controller.isZoomGestureLocked) return;
+    final Size(:width, :height) = _viewportSize;
     final double dx = details.localPosition.dx;
     final double dy = details.localPosition.dy;
     final ReaderPreferences preferences = _controller.preferences;
 
     if (preferences.tapToTurnPage) {
-      final double sideZoneWidth = viewportWidth * _tapTurnSideZoneRatio;
+      final double sideZoneWidth = width * _tapTurnSideZoneRatio;
       if (dx <= sideZoneWidth) {
         _handleTapPageTurn(tappedLeft: true);
         return;
       }
-      if (dx >= viewportWidth - sideZoneWidth) {
+      if (dx >= width - sideZoneWidth) {
         _handleTapPageTurn(tappedLeft: false);
         return;
       }
-      _handleReaderMenuTap(dy <= viewportHeight * 0.5);
+      _handleReaderMenuTap(dy <= height * 0.5);
       return;
     }
 
-    final double uiToggleInsetWidth = viewportWidth * _uiToggleInsetRatio;
-    if (dx <= uiToggleInsetWidth || dx >= viewportWidth - uiToggleInsetWidth) {
+    final double uiToggleInsetWidth = width * _uiToggleInsetRatio;
+    if (dx <= uiToggleInsetWidth || dx >= width - uiToggleInsetWidth) {
       return;
     }
-    _handleReaderMenuTap(dy <= viewportHeight * 0.5);
+    _handleReaderMenuTap(dy <= height * 0.5);
   }
 
   void _handleReaderMenuTap(bool isTopHalf) {
@@ -259,40 +396,56 @@ class ReaderScreenState extends State<ReaderScreen> {
   Widget _buildReaderOverlay(BuildContext context, ReaderPageData page) {
     final EdgeInsets viewPadding = MediaQuery.viewPaddingOf(context);
     final ReaderPreferences preferences = _controller.preferences;
-    final double topOffset = viewPadding.top + (preferences.fullscreen ? 2 : 6);
+    final bool showBattery =
+        _controller.platformBridge.isAndroidSupported &&
+        preferences.showBattery;
+    final bool showClock = preferences.showClock;
+    final bool showProgress = preferences.showProgress;
+    final bool hasStatusLabels = showBattery || showClock || showProgress;
     return IgnorePointer(
       child: Stack(
         children: <Widget>[
-          if (_controller.platformBridge.isAndroidSupported &&
-              preferences.showBattery)
-            Positioned(
-              left: viewPadding.left + 8,
-              top: topOffset,
-              child: ValueListenableBuilder<int?>(
-                valueListenable: _controller.batteryLevel,
-                builder: (context, batteryLevel, _) => ReaderStatusLabel(
-                  label: batteryLevel == null ? '--%' : '$batteryLevel%',
-                  icon: Icons.bolt_rounded,
-                  fontSize: 14,
+          if (hasStatusLabels)
+            Positioned.fill(
+              child: CustomMultiChildLayout(
+                delegate: ReaderStatusOverlayLayoutDelegate(
+                  viewPadding: viewPadding,
+                  fullscreen: preferences.fullscreen && !_statusBarVisible,
+                  displayCutouts: _displayCutouts,
+                  isIOS:
+                      _controller.platformBridge.isIOSSupported &&
+                      !PlatformCapabilities.isIPad,
                 ),
-              ),
-            ),
-          if (preferences.showClock)
-            Positioned(
-              right: viewPadding.right + 8,
-              top: topOffset,
-              child: const _ReaderClockLabel(),
-            ),
-          if (preferences.showProgress)
-            Positioned(
-              left: 0,
-              right: 0,
-              top: topOffset,
-              child: Center(
-                child: ReaderStatusLabel(
-                  label: _readerPageCountLabel(page),
-                  fontSize: 15,
-                ),
+                children: <Widget>[
+                  if (showBattery)
+                    LayoutId(
+                      id: ReaderStatusSlot.battery,
+                      child: ValueListenableBuilder<int?>(
+                        valueListenable: _controller.batteryLevel,
+                        builder: (context, batteryLevel, _) =>
+                            ReaderStatusLabel(
+                              label: batteryLevel == null
+                                  ? '--%'
+                                  : '$batteryLevel%',
+                              icon: Icons.bolt_rounded,
+                              fontSize: 14,
+                            ),
+                      ),
+                    ),
+                  if (showClock)
+                    LayoutId(
+                      id: ReaderStatusSlot.clock,
+                      child: const _ReaderClockLabel(),
+                    ),
+                  if (showProgress)
+                    LayoutId(
+                      id: ReaderStatusSlot.progress,
+                      child: ReaderStatusLabel(
+                        label: _readerPageCountLabel(page),
+                        fontSize: 15,
+                      ),
+                    ),
+                ],
               ),
             ),
           if (page.nextHref.trim().isNotEmpty) _buildNextChapterCue(),
@@ -509,8 +662,7 @@ class ReaderScreenState extends State<ReaderScreen> {
     final bool showGap = preferences.showPageGap;
     final layout = _scrollImageLayout(context);
     final bool showCommentTail = _controller.shouldShowCommentTailPage(page);
-    final ScrollPhysics scrollPhysics =
-        (_controller.isScaleGestureActive || _controller.zoomScale > 1.01)
+    final ScrollPhysics scrollPhysics = _controller.isZoomGestureLocked
         ? const NeverScrollableScrollPhysics()
         : const AlwaysScrollableScrollPhysics(parent: BouncingScrollPhysics());
     return NotificationListener<ScrollNotification>(
@@ -605,7 +757,10 @@ class ReaderScreenState extends State<ReaderScreen> {
                   !_controller.isZoomGestureLocked &&
                   !_controller.isNextChapterLoading,
               animate: !prefs.disablePageTransitionAnimation,
-              onStart: _controller.beginBookTurn,
+              onStart: () {
+                _singleTapTimer?.cancel();
+                _controller.beginBookTurn();
+              },
               onEnd: _controller.endBookTurn,
               onChanged: (int index) =>
                   _controller.handlePageChanged(pages[index].start),
@@ -725,19 +880,6 @@ class ReaderScreenState extends State<ReaderScreen> {
         );
       },
     );
-    final Widget pagedContent = instantPageSwitch
-        ? GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onHorizontalDragStart: (_) => _instantPageDragDx = 0,
-            onHorizontalDragUpdate: (DragUpdateDetails details) {
-              _instantPageDragDx += details.primaryDelta ?? 0;
-            },
-            onHorizontalDragEnd: (DragEndDetails details) =>
-                _handleInstantPageSwipe(details, reverse: reverse),
-            onHorizontalDragCancel: () => _instantPageDragDx = 0,
-            child: pageView,
-          )
-        : pageView;
     return NotificationListener<ScrollNotification>(
       onNotification: (ScrollNotification notification) {
         _handleScrollLifecycle(notification);
@@ -759,14 +901,11 @@ class ReaderScreenState extends State<ReaderScreen> {
         }
         return false;
       },
-      child: pagedContent,
+      child: pageView,
     );
   }
 
-  void _handleInstantPageSwipe(
-    DragEndDetails details, {
-    required bool reverse,
-  }) {
+  void _handleInstantPageSwipe(DragEndDetails details) {
     final double dragDx = _instantPageDragDx;
     _instantPageDragDx = 0;
     if (_controller.isZoomGestureLocked) {
@@ -779,6 +918,9 @@ class ReaderScreenState extends State<ReaderScreen> {
     if (!isFling && !isDrag) {
       return;
     }
+    final reverse =
+        _controller.preferences.readingDirection ==
+        ReaderReadingDirection.rightToLeft;
     _turnPage(reverse ? direction > 0 : direction < 0);
   }
 
@@ -900,6 +1042,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       );
     }
     return Padding(
+      key: _scrollCommentKey,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxHeight: screenSize.height),
@@ -930,6 +1073,7 @@ class ReaderScreenState extends State<ReaderScreen> {
   }
 
   void _handleScrollLifecycle(ScrollNotification notification) {
+    if (notification is ScrollStartNotification) _singleTapTimer?.cancel();
     if (notification.depth != 0) return;
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
@@ -948,6 +1092,64 @@ class ReaderScreenState extends State<ReaderScreen> {
       ? _controller.pagedScrollControllerFor(_controller.currentPageIndex)
       : _controller.scrollController;
 
+  void _handlePointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent) return;
+    _singleTapTimer?.cancel();
+    if (!_controller.isZoomGestureLocked) return;
+    // 优先让内层可滚动控件消费滚轮，剩下的交给阅读器平移。
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      _panZoomed(-event.scrollDelta, wheel: true);
+    });
+  }
+
+  void _panZoomed(Offset delta, {bool wheel = false}) {
+    if (_controller.isScaleGestureActive) return;
+    _singleTapTimer?.cancel();
+    final oldY = _controller.panOffsetY;
+    _controller.panBy(delta);
+    var remaining = delta.dy - (_controller.panOffsetY - oldY);
+    if (_controller.isBook || remaining.abs() <= 0.5) return;
+
+    final scroll = _zoomScrollController;
+    if (scroll.hasClients) {
+      final start = scroll.offset;
+      final target = (start - remaining / _controller.zoomScale).clamp(
+        scroll.position.minScrollExtent,
+        scroll.position.maxScrollExtent,
+      );
+      if (target != start) scroll.jumpTo(target);
+      remaining -= (start - target) * _controller.zoomScale;
+    }
+    if (!wheel && remaining.abs() > 0.5) {
+      _controller.handleZoomedOverscroll(widget.page, remaining);
+    }
+  }
+
+  void _onPanEnd(DragEndDetails details) {
+    if (_controller.isScaleGestureActive || _controller.isBook) {
+      return;
+    }
+    _controller.handleZoomedPanEnd(widget.page);
+    final ScrollController vc = _zoomScrollController;
+    if (vc.hasClients) {
+      final double vy = details.velocity.pixelsPerSecond.dy;
+      if (vy.abs() > 100) {
+        final double targetOffset =
+            (vc.offset - vy * 0.25 / _controller.zoomScale).clamp(
+              vc.position.minScrollExtent,
+              vc.position.maxScrollExtent,
+            );
+        unawaited(
+          vc.animateTo(
+            targetOffset,
+            duration: const Duration(milliseconds: 400),
+            curve: Curves.easeOutCubic,
+          ),
+        );
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return AnimatedBuilder(
@@ -955,7 +1157,7 @@ class ReaderScreenState extends State<ReaderScreen> {
       builder: (BuildContext context, Widget? _) {
         final ReaderPageData page = widget.page;
         final ColorScheme colorScheme = Theme.of(context).colorScheme;
-        final bool isZoomed = _controller.zoomScale > 1.01;
+        final bool zoomLocked = _controller.isZoomGestureLocked;
 
         Widget readerContent = _controller.isBook
             ? _buildBook(context, page)
@@ -977,9 +1179,7 @@ class ReaderScreenState extends State<ReaderScreen> {
             child: readerContent,
             builder: (BuildContext context, Widget? child) {
               return Transform.translate(
-                offset: _controller.zoomScale > 1.01
-                    ? Offset(_controller.panOffsetX, _controller.panOffsetY)
-                    : Offset.zero,
+                offset: Offset(_controller.panOffsetX, _controller.panOffsetY),
                 child: Transform.scale(
                   scale: _controller.zoomScale,
                   alignment: Alignment.center,
@@ -990,87 +1190,35 @@ class ReaderScreenState extends State<ReaderScreen> {
           ),
         );
 
-        if (isZoomed) {
-          readerContent = GestureDetector(
-            behavior: HitTestBehavior.opaque,
-            dragStartBehavior: DragStartBehavior.down,
-            onPanUpdate: (DragUpdateDetails details) {
-              if (_controller.isScaleGestureActive) return;
-              final Size screenSize = MediaQuery.sizeOf(context);
-              final double maxPanX =
-                  screenSize.width * (_controller.zoomScale - 1) / 2;
-              final double maxPanY =
-                  screenSize.height * (_controller.zoomScale - 1) / 2;
-              final double dy = details.delta.dy;
-              final double proposedPanY = _controller.panOffsetY + dy;
-              final double clampedPanY = proposedPanY.clamp(-maxPanY, maxPanY);
-              final double consumedDy = clampedPanY - _controller.panOffsetY;
-              final double remainingDy = dy - consumedDy;
-              double overscrollDy = 0;
-              if (!_controller.isBook && remainingDy.abs() > 0.5) {
-                final ScrollController vc = _zoomScrollController;
-                if (vc.hasClients) {
-                  final double oldOffset = vc.offset;
-                  final double rawOffset =
-                      oldOffset - remainingDy / _controller.zoomScale;
-                  final double newOffset = rawOffset.clamp(
-                    vc.position.minScrollExtent,
-                    vc.position.maxScrollExtent,
-                  );
-                  vc.jumpTo(newOffset);
-                  final double scrolledScreen =
-                      (oldOffset - newOffset) * _controller.zoomScale;
-                  overscrollDy = remainingDy - scrolledScreen;
-                } else {
-                  overscrollDy = remainingDy;
+        final instantSwipe =
+            !zoomLocked &&
+            !_controller.isBook &&
+            _controller.isPaged &&
+            _controller.preferences.disablePageTransitionAnimation;
+        readerContent = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onTapUp: _handleTapUp,
+          onTapCancel: () => _singleTapTimer?.cancel(),
+          onHorizontalDragStart: instantSwipe
+              ? (_) {
+                  _singleTapTimer?.cancel();
+                  _instantPageDragDx = 0;
                 }
-              }
-              if (overscrollDy.abs() > 0.5) {
-                _controller.handleZoomedOverscroll(page, overscrollDy);
-              }
-              _controller.updatePanOffset(
-                x: (_controller.panOffsetX + details.delta.dx).clamp(
-                  -maxPanX,
-                  maxPanX,
-                ),
-                y: clampedPanY,
-              );
-            },
-            onPanEnd: (DragEndDetails details) {
-              if (_controller.isScaleGestureActive || _controller.isBook) {
-                return;
-              }
-              _controller.handleZoomedPanEnd(page);
-              final ScrollController vc = _zoomScrollController;
-              if (vc.hasClients) {
-                final double vy = details.velocity.pixelsPerSecond.dy;
-                if (vy.abs() > 100) {
-                  final double targetOffset =
-                      (vc.offset - vy * 0.25 / _controller.zoomScale).clamp(
-                        vc.position.minScrollExtent,
-                        vc.position.maxScrollExtent,
-                      );
-                  unawaited(
-                    vc.animateTo(
-                      targetOffset,
-                      duration: const Duration(milliseconds: 400),
-                      curve: Curves.easeOutCubic,
-                    ),
-                  );
-                }
-              }
-            },
-            child: readerContent,
-          );
-        } else {
-          readerContent = GestureDetector(
-            behavior: HitTestBehavior.translucent,
-            onTapUp: _controller.isZoomGestureLocked
-                ? null
-                : _handleReaderTapUp,
-            child: readerContent,
-          );
-        }
+              : null,
+          onHorizontalDragUpdate: instantSwipe
+              ? (details) => _instantPageDragDx += details.primaryDelta ?? 0
+              : null,
+          onHorizontalDragEnd: instantSwipe ? _handleInstantPageSwipe : null,
+          onHorizontalDragCancel: instantSwipe
+              ? () => _instantPageDragDx = 0
+              : null,
+          onPanUpdate: zoomLocked
+              ? (details) => _panZoomed(details.delta)
+              : null,
+          onPanEnd: zoomLocked ? _onPanEnd : null,
+          child: readerContent,
+        );
 
         return AnimatedOpacity(
           opacity: widget.isExitTransitionActive ? 0 : 1,
@@ -1087,6 +1235,7 @@ class ReaderScreenState extends State<ReaderScreen> {
                   children: <Widget>[
                     Positioned.fill(
                       child: ReaderPinchZoomDetector(
+                        onPointerSignal: _handlePointerSignal,
                         onPinchStart: _controller.handlePinchZoomStart,
                         onPinchUpdate: _controller.handlePinchZoomUpdate,
                         onPinchEnd: _controller.handlePinchZoomEnd,

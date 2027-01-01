@@ -51,6 +51,7 @@ class ReaderController extends ChangeNotifier {
     required this.onRequestAuth,
     required this.onLogoutForExpiredSession,
     required this.onShowMessage,
+    required this.cancelTapGestures,
   }) {
     _comments = ReaderCommentsController(
       apiClient: apiClient,
@@ -98,6 +99,7 @@ class ReaderController extends ChangeNotifier {
   final Future<void> Function() onRequestAuth;
   final Future<void> Function() onLogoutForExpiredSession;
   final void Function(String message) onShowMessage;
+  final VoidCallback cancelTapGestures;
 
   PageController pageController = PageController();
   Future<void> Function(int index)? turnBook;
@@ -136,6 +138,7 @@ class ReaderController extends ChangeNotifier {
   double _fitWidth = 0;
   DeferredViewportTicket? _positionTicket;
   Future<void>? _chapterVisit;
+  bool _progressWriteFailed = false;
   ({bool waitingForImage, VoidCallback? realign})? _scrollRestore;
   ReaderScrollAnchor? _viewportAnchor;
   bool _viewportResizePending = false;
@@ -163,6 +166,7 @@ class ReaderController extends ChangeNotifier {
 
   void setViewport(Size size, {required double fitWidth}) {
     if (size.isEmpty || size == _viewportSize) return;
+    _zoom.setViewport(size);
     _fitWidth = fitWidth;
     final ReaderPageData? page = _page;
     final bool changingBook =
@@ -679,14 +683,15 @@ class ReaderController extends ChangeNotifier {
   }) {
     final bool changedPage = previousUri != page.uri;
     final bool restore = changedPage || forceRestore;
-    if (changedPage) _chapterVisit = _markChapterVisited(page);
     if (restore) {
       _scrollRestore = null;
       _clearViewportAnchor();
       _chapterBoundary.reset();
-      _resetZoomState();
+      resetZoom();
     }
     if (changedPage) {
+      unawaited(historyRecorder.recordVisit(page));
+      _chapterVisit = _writeProgress(page);
       _currentPageIndex = 0;
       _visibleImageIndex = 0;
       _lastScheduledProgressPosition = null;
@@ -726,14 +731,6 @@ class ReaderController extends ChangeNotifier {
     AppImageCaches.replaceReaderPrefetchWindow(
       _prefetchIndex.after(currentImageIndex),
       referer: page.uri,
-    );
-  }
-
-  Future<void> _markChapterVisited(ReaderPageData page) {
-    unawaited(historyRecorder.recordVisit(page));
-    return progressStore.markChapterOpened(
-      catalogHref: page.catalogHref,
-      chapterHref: page.uri,
     );
   }
 
@@ -1308,7 +1305,18 @@ class ReaderController extends ChangeNotifier {
     }
   }
 
+  void startDoubleTapZoom(Offset fromCenter) {
+    noteUserInteraction();
+    _mutateZoom(() => _zoom.startDoubleTap(fromCenter));
+  }
+
+  void updateDoubleTapZoom(double progress) {
+    _mutateZoom(() => _zoom.updateDoubleTap(progress));
+  }
+
   void handlePinchZoomStart() {
+    cancelTapGestures();
+    noteUserInteraction();
     _mutateZoom(_zoom.startPinch);
   }
 
@@ -1320,8 +1328,8 @@ class ReaderController extends ChangeNotifier {
     _mutateZoom(_zoom.endPinch);
   }
 
-  void updatePanOffset({required double x, required double y}) {
-    _mutateZoom(() => _zoom.updatePanOffset(x: x, y: y));
+  void panBy(Offset delta) {
+    _mutateZoom(() => _zoom.panBy(delta));
   }
 
   void handleZoomedOverscroll(ReaderPageData page, double overscrollDy) {
@@ -1379,20 +1387,17 @@ class ReaderController extends ChangeNotifier {
     return _comments.submit(page);
   }
 
-  void _resetZoomState() {
+  void resetZoom() {
+    cancelTapGestures();
     _mutateZoom(_zoom.reset);
   }
 
   void _mutateZoom(bool Function() mutation) {
     final bool wasLocked = _zoom.isLocked;
-    final bool wasGestureActive = _zoom.isScaleGestureActive;
-    final bool wasZoomed = _zoom.scale > 1.01;
     final bool changed = mutation();
     if (changed && !_disposed) {
       // 只有影响布局/手势结构的状态翻转才重建整棵树，其余只重绘变换层。
-      if (wasLocked != _zoom.isLocked ||
-          wasGestureActive != _zoom.isScaleGestureActive ||
-          wasZoomed != _zoom.scale > 1.01) {
+      if (wasLocked != _zoom.isLocked) {
         notifyListeners();
       } else {
         _gestureFrame.ping();
@@ -1473,13 +1478,40 @@ class ReaderController extends ChangeNotifier {
       if (!scrollController.hasClients) return;
       position = _scrollPosition();
     }
-    _lastPersistedPosition = position;
     _lastScheduledProgressPosition = position;
-    await progressStore.writePosition(
-      position,
-      catalogHref: page.catalogHref,
-      chapterHref: page.uri,
-    );
+    await _writeProgress(page, position);
+  }
+
+  // 写入失败不能阻塞返回或换章。连续失败只提示一次，后续滚动和退出仍会尝试保存。
+  Future<void> _writeProgress(
+    ReaderPageData page, [
+    ReaderPosition? position,
+  ]) async {
+    try {
+      if (position == null) {
+        await progressStore.markChapterOpened(
+          catalogHref: page.catalogHref,
+          chapterHref: page.uri,
+        );
+      } else {
+        await progressStore.writePosition(
+          position,
+          catalogHref: page.catalogHref,
+          chapterHref: page.uri,
+        );
+      }
+    } catch (_) {
+      if (_disposed || _page?.uri != page.uri) return;
+      if (identical(_lastScheduledProgressPosition, position)) {
+        _lastScheduledProgressPosition = null;
+      }
+      if (!_progressWriteFailed) onShowMessage('阅读进度保存失败');
+      _progressWriteFailed = true;
+      return;
+    }
+    if (_page?.uri != page.uri) return;
+    _progressWriteFailed = false;
+    if (position != null) _lastPersistedPosition = position;
   }
 
   void _handlePreferencesChanged() {
@@ -1494,6 +1526,9 @@ class ReaderController extends ChangeNotifier {
 
     final ReaderPageData? page = _page;
     final bool loading = _loadingPosition;
+    if (previousPreferences.doubleTapZoom && !nextPreferences.doubleTapZoom) {
+      resetZoom();
+    }
     final bool requiresReaderRestore =
         previousPreferences.bookMode != nextPreferences.bookMode ||
         previousPreferences.readingDirection !=

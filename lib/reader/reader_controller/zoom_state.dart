@@ -1,85 +1,83 @@
-class ReaderZoomController {
-  bool _zoomed = false;
+import 'dart:ui';
 
-  bool _isScaleGestureActive = false;
+enum _ZoomGesture { pinch, doubleTap }
+
+class ReaderZoomController {
+  _ZoomGesture? _gesture;
   double _scale = 1.0;
   double _baseScale = 1.0;
-  double _panOffsetX = 0;
-  double _panOffsetY = 0;
+  Offset _anchor = Offset.zero;
+  Offset _halfViewport = Offset.zero;
 
-  bool get isScaleGestureActive => _isScaleGestureActive;
-  bool get isLocked => _isScaleGestureActive || _zoomed;
+  bool get isScaleGestureActive => _gesture != null;
+  bool get isLocked => isScaleGestureActive || _scale > 1;
   double get scale => _scale;
-  double get panOffsetX => _panOffsetX;
-  double get panOffsetY => _panOffsetY;
+  double get panOffsetX => _anchor.dx * (_scale - 1);
+  double get panOffsetY => _anchor.dy * (_scale - 1);
+
+  // 锚点是缩放前相对视口中心的反向位移，限制锚点即可约束任意倍率的平移。
+  Offset _clamp(Offset value) => Offset(
+    value.dx.clamp(-_halfViewport.dx, _halfViewport.dx),
+    value.dy.clamp(-_halfViewport.dy, _halfViewport.dy),
+  );
+
+  void setViewport(Size size) {
+    _halfViewport = size.center(Offset.zero);
+    _anchor = _clamp(_anchor);
+  }
 
   bool startPinch() {
+    _gesture = _ZoomGesture.pinch;
     _baseScale = _scale;
-    return _setScaleGestureActive(true);
+    return true;
   }
 
   bool updatePinch(double relativeScale) {
-    final double nextScale = (_baseScale * relativeScale).clamp(1.0, 4.0);
-    if ((nextScale - _scale).abs() < 0.005) {
-      return false;
-    }
+    if (_gesture != _ZoomGesture.pinch) return false;
+    final nextScale = (_baseScale * relativeScale).clamp(1.0, 4.0);
+    if ((nextScale - _scale).abs() < 0.005) return false;
     _scale = nextScale;
     return true;
   }
 
   bool endPinch() {
-    bool changed = _setScaleGestureActive(false);
-    if (_scale <= 1.02) {
-      changed = _resetViewportZoom() || changed;
-    } else {
-      changed = !_zoomed || changed;
-      _zoomed = true;
-    }
-    return changed;
+    if (_gesture != _ZoomGesture.pinch) return false;
+    if (_scale <= 1.02) return reset();
+    _gesture = null;
+    return true;
   }
 
-  bool updatePanOffset({required double x, required double y}) {
-    if (_panOffsetX == x && _panOffsetY == y) {
-      return false;
+  bool startDoubleTap(Offset fromCenter) {
+    _gesture = _ZoomGesture.doubleTap;
+    _baseScale = _scale;
+    if (_scale == 1) _anchor = _clamp(-fromCenter);
+    return true;
+  }
+
+  bool updateDoubleTap(double progress) {
+    if (_gesture != _ZoomGesture.doubleTap) return false;
+    final target = _baseScale > 1 ? 1.0 : 2.0;
+    _scale = lerpDouble(_baseScale, target, progress)!;
+    if (progress == 1) {
+      if (target == 1) return reset();
+      _gesture = null;
     }
-    _panOffsetX = x;
-    _panOffsetY = y;
+    return true;
+  }
+
+  bool panBy(Offset delta) {
+    if (isScaleGestureActive || _scale <= 1) return false;
+    final next = _clamp(_anchor + delta / (_scale - 1));
+    if (_anchor == next) return false;
+    _anchor = next;
     return true;
   }
 
   bool reset() {
-    if (!_isScaleGestureActive && !_zoomed && _scale <= 1.01) {
-      return false;
-    }
-    _isScaleGestureActive = false;
-    _zoomed = false;
+    if (!isLocked) return false;
+    _gesture = null;
     _scale = 1.0;
-    _panOffsetX = 0;
-    _panOffsetY = 0;
+    _anchor = Offset.zero;
     return true;
-  }
-
-  bool _setScaleGestureActive(bool value) {
-    if (_isScaleGestureActive == value) {
-      return false;
-    }
-    _isScaleGestureActive = value;
-    return true;
-  }
-
-  bool _resetViewportZoom() {
-    bool changed = false;
-    if (_scale != 1.0) {
-      _scale = 1.0;
-      changed = true;
-    }
-    if (_panOffsetX != 0 || _panOffsetY != 0) {
-      _panOffsetX = 0;
-      _panOffsetY = 0;
-      changed = true;
-    }
-    changed = _zoomed || changed;
-    _zoomed = false;
-    return changed;
   }
 }
